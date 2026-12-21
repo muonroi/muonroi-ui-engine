@@ -28,6 +28,8 @@ export interface MuonroiTransportDeps {
   defaultTimeoutMs: number;
   getCachedActivationToken: () => string | undefined;
   fetchActivationToken: () => Promise<{ token: string }>;
+  /** Current user session token, if signed in. */
+  getAuthToken?: () => string | undefined;
 }
 
 const IDEMPOTENT_METHODS = new Set(["GET", "PUT", "DELETE", "HEAD"]);
@@ -85,7 +87,7 @@ export interface RawCall {
 }
 
 export function createMuonroiTransport(deps: MuonroiTransportDeps) {
-  const { options, baseUrl, locale, fetchImpl, defaultTimeoutMs, getCachedActivationToken, fetchActivationToken } = deps;
+  const { options, baseUrl, locale, fetchImpl, defaultTimeoutMs, getCachedActivationToken, fetchActivationToken, getAuthToken } = deps;
 
   function retryPolicy(override?: MuonroiRetryOptions | false): { attempts: number; baseDelayMs: number } {
     const cfg = override ?? options.retry;
@@ -231,6 +233,11 @@ export function createMuonroiTransport(deps: MuonroiTransportDeps) {
     if (authGroup === "activation" || opts.attachActivation) {
       const token = getCachedActivationToken() ?? (await fetchActivationToken()).token;
       headers["Authorization"] = `Bearer ${token}`;
+    } else if (authGroup === "api" || authGroup === "user") {
+      // Signed-in user session rides along on ordinary API calls (this is
+      // what authorizes POST /api/ui/activation-token and Studio saves).
+      const session = getAuthToken?.();
+      if (session && !headers["Authorization"]) headers["Authorization"] = `Bearer ${session}`;
     }
 
     let url = `${baseUrl}${opts.path.startsWith("/") ? opts.path : `/${opts.path}`}`;

@@ -208,3 +208,55 @@ describe("contract + pdf preview", () => {
     expect(calls[0]!.url).toBe("https://demo.test/api/studio/pdf-templates/preview");
   });
 });
+
+describe("user auth (0.3.0)", () => {
+  it("login stores session token; activation + workflows carry Bearer; agent does not", async () => {
+    const { calls, fetchImpl } = stubFetch((call) => {
+      if (call.url.endsWith("/api/auth/login"))
+        return jsonResponse(200, { token: "session-1", user: { email: "demo@muonroi.com", tenantId: "default" } });
+      if (call.url.endsWith("/api/ui/activation-token"))
+        return jsonResponse(200, { token: "act-1", expiresAt: new Date(Date.now() + 1800_000).toISOString() });
+      return jsonResponse(200, { ok: true });
+    });
+    const client = createMuonroiClient({ ...base, fetchImpl });
+
+    const session = await client.auth.login({ email: "demo@muonroi.com", password: "Demo@12345" });
+    expect(session.user?.tenantId).toBe("default");
+    expect(client.auth.token()).toBe("session-1");
+    // Login itself sends no stale credentials.
+    expect(calls[0]!.init?.headers?.["Authorization"]).toBeUndefined();
+    expect(calls[0]!.init?.headers?.["X-Api-Key"]).toBeUndefined();
+
+    await client.activationToken();
+    expect(calls[1]!.init?.headers?.["Authorization"]).toBe("Bearer session-1");
+
+    await client.workflows.list();
+    expect(calls[2]!.init?.headers?.["Authorization"]).toBe("Bearer session-1");
+
+    await client.agent.manifest();
+    expect(calls[3]!.init?.headers?.["Authorization"]).toBeUndefined();
+    expect(calls[3]!.init?.headers?.["X-Api-Key"]).toBe("agent-456");
+
+    await client.auth.logout();
+    expect(client.auth.token()).toBeUndefined();
+    await client.workflows.list();
+    expect(calls.at(-1)!.init?.headers?.["Authorization"]).toBeUndefined();
+  });
+
+  it("register + me + restored authToken option", async () => {
+    const { calls, fetchImpl } = stubFetch((call) => {
+      if (call.url.endsWith("/api/auth/register"))
+        return jsonResponse(201, { token: "session-2", user: { email: "a@b.com", tenantId: "fashion-shop" } });
+      return jsonResponse(200, { user: { email: "a@b.com", tenantId: "fashion-shop" } });
+    });
+    const client = createMuonroiClient({ ...base, fetchImpl });
+    await client.auth.register({ email: "a@b.com", password: "MatKhau123", tenantId: "fashion-shop" });
+    const me = await client.auth.me();
+    expect(me.user.tenantId).toBe("fashion-shop");
+    expect(calls[1]!.init?.headers?.["Authorization"]).toBe("Bearer session-2");
+
+    const restored = createMuonroiClient({ ...base, authToken: "session-9", fetchImpl });
+    await restored.workflows.list();
+    expect(calls.at(-1)!.init?.headers?.["Authorization"]).toBe("Bearer session-9");
+  });
+});

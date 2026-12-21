@@ -41,6 +41,14 @@ export interface MuonroiClientOptions {
    * Ordinary Studio/agent calls do not send it.
    */
   activationToken?: string;
+  /**
+   * User session JWT from auth.login()/auth.register() (or a restored
+   * session). When set, it is attached as Authorization: Bearer to
+   * ordinary API calls (auth group "api"/"user") — including the
+   * activation-token request, which requires login — but never to Agent
+   * API calls. auth.login/register/logout/me update it automatically.
+   */
+  authToken?: string;
   locale?: MuonroiLocale;
   fetchImpl?: MuonroiFetchImpl;
   /** Per-request timeout in ms. Default 30000; 0 disables. */
@@ -185,4 +193,32 @@ export interface FeelEvaluateResult {
   value?: unknown;
   error?: string;
   [key: string]: unknown;
+}
+
+export interface AuthUser {
+  id?: string | number;
+  email?: string;
+  displayName?: string;
+  tenantId?: string;
+  [key: string]: unknown;
+}
+
+export interface AuthSession {
+  token: string;
+  tokenType?: string;
+  expiresAt?: string;
+  user?: AuthUser;
+  [key: string]: unknown;
+}
+
+export interface RegisterPayload {
+  email: string;
+  password: string;
+  displayName?: string;
+  tenantId?: string;
+}
+
+export interface LoginPayload {
+  email: string;
+  password: string;
 }

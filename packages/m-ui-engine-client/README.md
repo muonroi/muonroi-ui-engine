@@ -25,6 +25,13 @@ console.log(contract.nodes.length, result);
 
 ## Behavior
 
+- **User auth (0.3.0):** `client.auth.register/login/logout/me` for
+  email/password accounts. After login (or when `authToken` is passed in
+  options / `auth.setToken()`), the session JWT is attached as
+  `Authorization: Bearer …` to ordinary API calls — including
+  `activationToken()`, which requires login on current backends — but never
+  to Agent API calls. Persisting the token across page loads is the app's
+  choice.
 - **Auth groups:** Studio/admin methods send `apiKey` as `X-Api-Key`;
   `client.agent.*` sends `agentApiKey` as `X-Api-Key`. The activation token
   (`client.activationToken()` / `getActivationToken()`, cached until 60s
@@ -47,7 +54,8 @@ console.log(contract.nodes.length, result);
   `simulate()`, `runManual()`, `runs.{list,detail}`, `logs(params)`,
   `agent.{manifest,validate,create,simulate,run,runDetail}`,
   `pdfTemplates.{list,get,save,preview}` + `pdfPreview()` → `Blob`,
-  `decisionTables.{list,get,save,execute}`, `feelEvaluate()`, and the generic
+  `decisionTables.{list,get,save,execute}`, `feelEvaluate()`,
+  `auth.{register,login,logout,me,token,setToken}`, and the generic
   `request()` escape hatch.
 
 ## Framework-agnostic core

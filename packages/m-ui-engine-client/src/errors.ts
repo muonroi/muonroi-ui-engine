@@ -1,7 +1,7 @@
 export type MuonroiLocale = "vi" | "en";
 
 /** Which credential a method group needs; drives 401/403 guidance. */
-export type MuonroiAuthGroup = "api" | "agent" | "activation" | "none";
+export type MuonroiAuthGroup = "api" | "agent" | "activation" | "user" | "none";
 
 export interface MuonroiApiErrorInit {
   status: number;
@@ -104,9 +104,13 @@ export function authGuidance(group: MuonroiAuthGroup, locale: MuonroiLocale): st
       return locale === "vi"
         ? "Nhóm API này cần activation token: gọi client.activationToken() để lấy token (hoặc truyền `activationToken` khi tạo client); token được gửi qua header Authorization: Bearer và cần license hợp lệ trên backend."
         : "This API group needs an activation token: call client.activationToken() to obtain one (or pass `activationToken` to createMuonroiClient); it is sent as Authorization: Bearer and requires a valid license on the backend.";
+    case "user":
+      return locale === "vi"
+        ? "Endpoint này cần đăng nhập: gọi client.auth.login({email, password}) trước (token phiên được gắn tự động), hoặc truyền `authToken` khi tạo client."
+        : "This endpoint requires login: call client.auth.login({email, password}) first (the session token is attached automatically), or pass `authToken` to createMuonroiClient.";
     default:
       return locale === "vi"
-        ? "Kiểm tra lại thông tin xác thực (apiKey / agentApiKey / activation token) cho endpoint này."
-        : "Check the credentials (apiKey / agentApiKey / activation token) for this endpoint.";
+        ? "Kiểm tra lại thông tin xác thực (apiKey / agentApiKey / activation token / đăng nhập) cho endpoint này."
+        : "Check the credentials (apiKey / agentApiKey / activation token / user login) for this endpoint.";
   }
 }

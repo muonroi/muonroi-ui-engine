@@ -5,17 +5,21 @@ import { createMuonroiTransport, newCorrelationId } from "./client-transport.js"
 import type {
   ActivationStatus,
   ActivationTokenResult,
+  AuthSession,
+  AuthUser,
   AgentWorkflowPayload,
   DecisionTablePayload,
   FeelEvaluatePayload,
   FeelEvaluateResult,
   LicenseStatus,
   LogQuery,
+  LoginPayload,
   MuonroiClientOptions,
   MuonroiFetchImpl,
   MuonroiFetchResponse,
   MuonroiRequestOptions,
   PdfTemplatePayload,
+  RegisterPayload,
   RunManualPayload,
   RunSummary,
   SimulatePayload,
@@ -38,6 +42,23 @@ export interface MuonroiClient {
   activationToken(force?: boolean): Promise<ActivationTokenResult>;
   /** Alias of activationToken() returning just the token string. */
   getActivationToken(force?: boolean): Promise<string>;
+  /**
+   * User account auth. login/register store the session token on this
+   * client; it is then attached as Authorization: Bearer to ordinary API
+   * calls (including activationToken(), which requires login) until
+   * logout(). Persisting the token across page loads is the app's choice
+   * (pass it back via the `authToken` option / auth.setToken()).
+   */
+  auth: {
+    register(payload: RegisterPayload): Promise<AuthSession>;
+    login(payload: LoginPayload): Promise<AuthSession>;
+    logout(): Promise<any>;
+    me(): Promise<{ user: AuthUser }>;
+    /** Current session token held by this client, if signed in. */
+    token(): string | undefined;
+    /** Restore/clear a session token without calling the backend. */
+    setToken(token: string | undefined): void;
+  };
   workflows: {
     list(): Promise<WorkflowSummary[]>;
     get(id: string | number): Promise<WorkflowPayload>;
@@ -94,6 +115,7 @@ export function createMuonroiClient(options: MuonroiClientOptions): MuonroiClien
   // Transport and activation depend on each other (request attaches the
   // activation token; fetching a token goes through request), so activation
   // is late-bound through closures that only run after both are created.
+  let authToken: string | undefined = options.authToken;
   let activation: ReturnType<typeof createActivationTokenManager>;
   const transport = createMuonroiTransport({
     options,
@@ -102,7 +124,8 @@ export function createMuonroiClient(options: MuonroiClientOptions): MuonroiClien
     fetchImpl,
     defaultTimeoutMs,
     getCachedActivationToken: () => activation.cachedToken(),
-    fetchActivationToken: () => activation.activationToken()
+    fetchActivationToken: () => activation.activationToken(),
+    getAuthToken: () => authToken
   });
   activation = createActivationTokenManager({ options, locale, request: transport.request });
   const { request } = transport;
@@ -150,6 +173,33 @@ export function createMuonroiClient(options: MuonroiClientOptions): MuonroiClien
     activationStatus: () => request({ path: "/api/ui/activation-status" }),
     activationToken,
     getActivationToken: async (force = false) => (await activationToken(force)).token,
+
+    auth: {
+      async register(payload) {
+        const session = await request<AuthSession>({
+          method: "POST", path: "/api/auth/register", body: payload, auth: "none"
+        });
+        if (session?.token) authToken = session.token;
+        return session;
+      },
+      async login(payload) {
+        const session = await request<AuthSession>({
+          method: "POST", path: "/api/auth/login", body: payload, auth: "none"
+        });
+        if (session?.token) authToken = session.token;
+        return session;
+      },
+      async logout() {
+        try {
+          return await request({ method: "POST", path: "/api/auth/logout", body: {}, auth: "user" });
+        } finally {
+          authToken = undefined;
+        }
+      },
+      me: () => request({ path: "/api/auth/me", auth: "user" }),
+      token: () => authToken,
+      setToken: (token) => { authToken = token; }
+    },
 
     workflows: {
       list: () => request({ path: "/api/studio/workflows" }),
