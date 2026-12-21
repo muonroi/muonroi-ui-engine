@@ -157,3 +157,10 @@ If you changed UI packages that are mirrored into the control-plane repository, 
 ## License
 
 The repo follows an open-core model. OSS packages remain open for general runtime adoption, while commercial rule-authoring packages require Muonroi commercial licensing and activation proof in deployed environments.
+
+## Publishing (maintainers)
+
+npm packages and the `Muonroi.Ui.Engine.Mvc` NuGet package are published from
+GitHub Actions with trusted publishing (OIDC) — see
+[docs/publishing.md](docs/publishing.md) for the release steps and the
+one-time npmjs.com / nuget.org setup.

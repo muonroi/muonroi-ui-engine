@@ -29,5 +29,13 @@
   },
   "devDependencies": {
     "@vitest/coverage-v8": "^2.1.9"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/muonroi/muonroi-ui-engine.git",
+    "directory": "packages/m-ui-engine-angular"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

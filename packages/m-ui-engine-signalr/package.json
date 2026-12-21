@@ -20,5 +20,13 @@
   "dependencies": {
     "@microsoft/signalr": "^8.0.7",
     "@muonroi/ui-engine-core": "workspace:^"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/muonroi/muonroi-ui-engine.git",
+    "directory": "packages/m-ui-engine-signalr"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

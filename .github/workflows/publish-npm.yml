@@ -1,19 +1,69 @@
 name: Publish npm Packages
 
+# Publishing guide: docs/publishing.md
+#
+# Auth transition (npm trusted publishing / OIDC):
+#   - Default is still the long-lived NPM_TOKEN secret ("token" mode), so
+#     publishing keeps working until a trusted publisher is configured on
+#     npmjs.com for a package.
+#   - Run this workflow manually with auth=oidc to publish through the
+#     trusted publisher instead. In OIDC mode NODE_AUTH_TOKEN is unset and
+#     stripped from .npmrc before `npm publish`, because any token value
+#     makes the npm CLI skip the OIDC exchange.
+#   - Once every package is validated on OIDC, set the repository variable
+#     NPM_PUBLISH_AUTH=oidc (Settings -> Secrets and variables -> Actions ->
+#     Variables) so tag pushes use OIDC too, then revoke the NPM_TOKEN
+#     secret and the granular token on npmjs.com. See docs/publishing.md.
+
 on:
   push:
     tags:
       - "v*.*.*"
       - "v*.*.*-*"
   workflow_dispatch:
+    inputs:
+      auth:
+        description: "Publish auth: token (NPM_TOKEN secret, current default) or oidc (npm trusted publishing)"
+        type: choice
+        required: true
+        default: token
+        options:
+          - token
+          - oidc
+      package:
+        description: "Package directory to publish, or all"
+        type: choice
+        required: true
+        default: all
+        options:
+          - all
+          - packages/m-ui-engine-core
+          - packages/m-ui-engine-react
+          - packages/m-ui-engine-angular
+          - packages/m-ui-engine-contract
+          - packages/m-ui-engine-client
+          - packages/m-ui-engine-components
+          - packages/m-ui-engine-rule-components
+          - packages/m-ui-engine-signalr
+          - packages/m-ui-engine-sync
+      dry_run:
+        description: "Pack and verify only; do not publish"
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+  id-token: write # OIDC trusted publishing + provenance attestations
+
+concurrency:
+  group: publish-npm
+  cancel-in-progress: false
 
 jobs:
   publish:
     name: Publish @muonroi packages to npmjs
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -29,36 +79,76 @@ jobs:
           - packages/m-ui-engine-sync
     steps:
       - name: Checkout
+        if: ${{ github.event_name == 'push' || inputs.package == 'all' || inputs.package == matrix.package_dir }}
         uses: actions/checkout@v4
 
       - name: Setup pnpm
+        if: ${{ github.event_name == 'push' || inputs.package == 'all' || inputs.package == matrix.package_dir }}
         uses: pnpm/action-setup@v4
         with:
           version: 9
 
-      - name: Setup Node.js 20
+      # Trusted publishing requires Node >= 22.14.0 and npm CLI >= 11.5.1.
+      - name: Setup Node.js 22
+        if: ${{ github.event_name == 'push' || inputs.package == 'all' || inputs.package == matrix.package_dir }}
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
           registry-url: https://registry.npmjs.org
 
+      - name: Install npm 11 (trusted publishing capable)
+        if: ${{ github.event_name == 'push' || inputs.package == 'all' || inputs.package == matrix.package_dir }}
+        run: |
+          npm install -g npm@11
+          node --version
+          npm --version
+
+      - name: Resolve publish auth mode
+        if: ${{ github.event_name == 'push' || inputs.package == 'all' || inputs.package == matrix.package_dir }}
+        id: auth
+        env:
+          INPUT_AUTH: ${{ inputs.auth }}
+          VAR_AUTH: ${{ vars.NPM_PUBLISH_AUTH }}
+        run: |
+          AUTH="${INPUT_AUTH:-${VAR_AUTH:-token}}"
+          case "${AUTH}" in
+            token|oidc) ;;
+            *)
+              echo "::error::Invalid publish auth '${AUTH}'. Expected 'token' or 'oidc' (workflow input auth, or repository variable NPM_PUBLISH_AUTH)."
+              exit 1
+              ;;
+          esac
+          echo "Publish auth mode: ${AUTH}"
+          echo "mode=${AUTH}" >> "${GITHUB_OUTPUT}"
+
       - name: Install dependencies
+        if: ${{ github.event_name == 'push' || inputs.package == 'all' || inputs.package == matrix.package_dir }}
         run: pnpm install --frozen-lockfile
 
       - name: Build
+        if: ${{ github.event_name == 'push' || inputs.package == 'all' || inputs.package == matrix.package_dir }}
         run: pnpm build
 
       - name: Test (if exists)
+        if: ${{ github.event_name == 'push' || inputs.package == 'all' || inputs.package == matrix.package_dir }}
         run: pnpm --filter "$(node -p "require('./${{ matrix.package_dir }}/package.json').name")" run --if-present test
         continue-on-error: true
 
-      - name: Publish package (skip existing)
+      # Pack with pnpm (rewrites workspace: dependency ranges to real
+      # versions), publish the tarball with the npm CLI (speaks OIDC trusted
+      # publishing; pnpm publish does not reliably do the OIDC exchange).
+      - name: Pack and publish package (skip existing)
+        if: ${{ github.event_name == 'push' || inputs.package == 'all' || inputs.package == matrix.package_dir }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          AUTH_MODE: ${{ steps.auth.outputs.mode }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          PACKAGE_DIR: ${{ matrix.package_dir }}
         run: |
-          PKG_NAME=$(node -p "require('./${{ matrix.package_dir }}/package.json').name")
-          PKG_VERSION=$(node -p "require('./${{ matrix.package_dir }}/package.json').version")
+          set -euo pipefail
+          PKG_NAME=$(node -p "require('./${PACKAGE_DIR}/package.json').name")
+          PKG_VERSION=$(node -p "require('./${PACKAGE_DIR}/package.json').version")
           DIST_TAG=latest
 
           if [[ "${PKG_VERSION}" == *-* ]]; then
@@ -66,10 +156,52 @@ jobs:
             DIST_TAG="${DIST_TAG%%.*}"
           fi
 
-          if npm view "${PKG_NAME}@${PKG_VERSION}" version --registry=https://registry.npmjs.org >/dev/null 2>&1; then
+          echo "Package: ${PKG_NAME}@${PKG_VERSION} (dist-tag ${DIST_TAG}, auth ${AUTH_MODE}, dry_run ${DRY_RUN:-false})"
+
+          if [[ "${DRY_RUN:-false}" != "true" ]] && npm view "${PKG_NAME}@${PKG_VERSION}" version --registry=https://registry.npmjs.org >/dev/null 2>&1; then
             echo "${PKG_NAME}@${PKG_VERSION} is already published on npm. Skipping."
             exit 0
           fi
 
-          echo "Publishing ${PKG_NAME}@${PKG_VERSION} with npm dist-tag ${DIST_TAG}"
-          pnpm --filter "${PKG_NAME}" publish --access public --no-git-checks --provenance --tag "${DIST_TAG}"
+          PACK_DIR="$(mktemp -d)"
+          (cd "${PACKAGE_DIR}" && pnpm pack --pack-destination "${PACK_DIR}")
+          TARBALL="$(find "${PACK_DIR}" -maxdepth 1 -name '*.tgz' | head -n 1)"
+          if [[ -z "${TARBALL}" ]]; then
+            echo "::error::pnpm pack produced no tarball for ${PKG_NAME}."
+            exit 1
+          fi
+          echo "Tarball: ${TARBALL}"
+
+          # A tarball that still carries workspace: ranges is uninstallable.
+          if tar -xzOf "${TARBALL}" package/package.json | grep -q '"workspace:'; then
+            echo "::error::Packed manifest for ${PKG_NAME} still contains workspace: dependency ranges."
+            exit 1
+          fi
+
+          if [[ "${DRY_RUN:-false}" == "true" ]]; then
+            echo "Dry run: verifying publish payload only, nothing is uploaded."
+            npm publish "${TARBALL}" --dry-run --access public --tag "${DIST_TAG}" --registry=https://registry.npmjs.org
+            exit 0
+          fi
+
+          if [[ "${AUTH_MODE}" == "oidc" ]]; then
+            # Any token value disables the OIDC exchange in the npm CLI, so
+            # remove it from the environment and from the .npmrc written by
+            # actions/setup-node before publishing.
+            unset NODE_AUTH_TOKEN
+            export NODE_AUTH_TOKEN=""
+            for rc in "${HOME}/.npmrc" "./.npmrc"; do
+              if [[ -f "${rc}" ]]; then
+                sed -i '/_authToken/d' "${rc}"
+              fi
+            done
+            echo "Publishing ${PKG_NAME}@${PKG_VERSION} via npm trusted publishing (OIDC), dist-tag ${DIST_TAG}"
+          else
+            if [[ -z "${NODE_AUTH_TOKEN:-}" ]]; then
+              echo "::error::Auth mode is 'token' but the NPM_TOKEN secret is empty. Either restore the secret or run with auth=oidc after configuring a trusted publisher on npmjs.com (docs/publishing.md)."
+              exit 1
+            fi
+            echo "Publishing ${PKG_NAME}@${PKG_VERSION} via NPM_TOKEN, dist-tag ${DIST_TAG}"
+          fi
+
+          npm publish "${TARBALL}" --access public --provenance --tag "${DIST_TAG}" --registry=https://registry.npmjs.org

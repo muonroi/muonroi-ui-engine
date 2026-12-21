@@ -1,0 +1,151 @@
+name: Publish NuGet Package
+
+# Publishing guide: docs/publishing.md
+#
+# Publishes Muonroi.Ui.Engine.Mvc to nuget.org through NuGet trusted
+# publishing (OIDC): the workflow exchanges its GitHub OIDC token for a
+# short-lived nuget.org API key via NuGet/login. No long-lived NUGET_API_KEY
+# secret is stored. One-time setup by the package owner:
+#   1. Create a trusted publishing policy on nuget.org (username menu ->
+#      Trusted Publishing) for owner "muonroi", repository
+#      "muonroi-ui-engine", workflow file "publish-nuget.yml", no environment.
+#   2. Set the repository variable NUGET_USER to the nuget.org profile name
+#      (Settings -> Secrets and variables -> Actions -> Variables). A secret
+#      named NUGET_USER also works; the profile name is public, so a
+#      variable is enough.
+# Then run this workflow manually (dry_run=false) or push a tag such as
+# nuget-v0.2.0 matching the <Version> in the csproj.
+
+on:
+  push:
+    tags:
+      - "nuget-v*.*.*"
+      - "nuget-v*.*.*-*"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Test and pack only; do not push to nuget.org"
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+  id-token: write # OIDC token exchange for the temporary nuget.org API key
+
+concurrency:
+  group: publish-nuget
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish Muonroi.Ui.Engine.Mvc to nuget.org
+    runs-on: ubuntu-latest
+    env:
+      PROJECT: src/Muonroi.Ui.Engine.Mvc/Muonroi.Ui.Engine.Mvc.csproj
+      PACKAGE_ID: Muonroi.Ui.Engine.Mvc
+      DRY_RUN: ${{ inputs.dry_run }}
+      NUGET_USER: ${{ vars.NUGET_USER || secrets.NUGET_USER }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 9
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+
+      - name: Resolve package version and check nuget.org
+        id: pkg
+        run: |
+          set -euo pipefail
+          VERSION="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "${PROJECT}" | head -n 1)"
+          if [[ -z "${VERSION}" ]]; then
+            echo "::error::Could not read <Version> from ${PROJECT}."
+            exit 1
+          fi
+          echo "Package: ${PACKAGE_ID} ${VERSION} (dry_run ${DRY_RUN:-false})"
+
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG_VERSION="${GITHUB_REF_NAME#nuget-v}"
+            if [[ "${TAG_VERSION}" != "${VERSION}" ]]; then
+              echo "::error::Tag ${GITHUB_REF_NAME} does not match csproj version ${VERSION}. Bump <Version> in ${PROJECT} or retag."
+              exit 1
+            fi
+          fi
+
+          EXISTS=false
+          if curl -fsSL "https://api.nuget.org/v3-flatcontainer/$(echo "${PACKAGE_ID}" | tr '[:upper:]' '[:lower:]')/index.json" \
+              | jq -e --arg v "${VERSION}" '.versions | index($v)' >/dev/null; then
+            EXISTS=true
+            echo "${PACKAGE_ID} ${VERSION} already exists on nuget.org; the push step will be skipped."
+          fi
+
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "exists=${EXISTS}" >> "${GITHUB_OUTPUT}"
+
+      - name: Preflight trusted publishing setup
+        if: ${{ inputs.dry_run != true && steps.pkg.outputs.exists != 'true' }}
+        run: |
+          if [[ -z "${NUGET_USER}" ]]; then
+            echo "::error::NUGET_USER is not set. Set the repository variable NUGET_USER to your nuget.org profile name (not your email) and create the trusted publishing policy on nuget.org first. See docs/publishing.md."
+            exit 1
+          fi
+          echo "NuGet trusted publishing user is configured."
+
+      - name: Restore
+        run: dotnet restore Muonroi.Ui.Engine.sln
+
+      - name: Test
+        run: dotnet test Muonroi.Ui.Engine.sln -c Release --no-restore -v minimal
+
+      - name: Pack
+        run: |
+          dotnet pack "${PROJECT}" -c Release --no-restore \
+            -o "${GITHUB_WORKSPACE}/artifacts" \
+            -p:ContinuousIntegrationBuild=true \
+            -p:IncludeSymbols=true \
+            -p:SymbolPackageFormat=snupkg
+          ls -lh "${GITHUB_WORKSPACE}/artifacts"
+
+      - name: Upload package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PACKAGE_ID }}-${{ steps.pkg.outputs.version }}
+          path: artifacts/*
+          if-no-files-found: error
+
+      # Exchange the GitHub OIDC token for a temporary nuget.org API key
+      # (valid about one hour, single exchange). Request it right before
+      # pushing, never earlier in the job.
+      - name: NuGet login (OIDC trusted publishing)
+        if: ${{ inputs.dry_run != true && steps.pkg.outputs.exists != 'true' }}
+        id: login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ env.NUGET_USER }}
+
+      - name: Push to nuget.org (skip duplicate)
+        if: ${{ inputs.dry_run != true && steps.pkg.outputs.exists != 'true' }}
+        env:
+          NUGET_TEMP_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          set -euo pipefail
+          for pkg in artifacts/*.nupkg artifacts/*.snupkg; do
+            [[ -e "${pkg}" ]] || continue
+            echo "Pushing ${pkg}"
+            dotnet nuget push "${pkg}" \
+              --api-key "${NUGET_TEMP_API_KEY}" \
+              --source https://api.nuget.org/v3/index.json \
+              --skip-duplicate
+          done
+
+      - name: Summary
+        run: |
+          if [[ "${DRY_RUN:-false}" == "true" ]]; then
+            echo "Dry run only: ${PACKAGE_ID} ${{ steps.pkg.outputs.version }} was tested and packed, not pushed."
+          elif [[ "${{ steps.pkg.outputs.exists }}" == "true" ]]; then
+            echo "${PACKAGE_ID} ${{ steps.pkg.outputs.version }} already on nuget.org; nothing pushed."
+          else
+            echo "Pushed ${PACKAGE_ID} ${{ steps.pkg.outputs.version }} to nuget.org."
+          fi
