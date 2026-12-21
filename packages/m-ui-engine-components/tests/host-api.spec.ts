@@ -145,11 +145,24 @@ describe("fact chips", () => {
     expect(insertAtCursor("Xin chào ", 9, 9, "{{name}}"))
       .toEqual({ value: "Xin chào {{name}}", cursor: 17 });
     expect(insertAtCursor("aXXb", 1, 3, "{{y}}"))
-      .toEqual({ value: "a{{y}}b", cursor: 6 });
+      .toEqual({ value: "a {{y}} b", cursor: 7 });
     expect(insertAtCursor("abc", null, null, "d"))
-      .toEqual({ value: "abcd", cursor: 4 });
+      .toEqual({ value: "abc d", cursor: 5 });
     expect(insertAtCursor("abc", 99, 99, "d"))
-      .toEqual({ value: "abcd", cursor: 4 });
+      .toEqual({ value: "abc d", cursor: 5 });
+  });
+
+  it("pads chip inserts so tokens never stick to neighbouring words", () => {
+    // Caret at the start of a formula: "total" + "price…" needs a space.
+    expect(insertAtCursor("price * 1.05", 0, 0, "total").value)
+      .toBe("total price * 1.05");
+    expect(insertAtCursor("price *", 7, 7, "total").value).toBe("price * total");
+    expect(insertAtCursor("price*", 6, 6, "total").value).toBe("price* total");
+    expect(insertAtCursor("https://x.test/", 15, 15, "{{id}}").value)
+      .toBe("https://x.test/{{id}}");
+    expect(insertAtCursor("Xin chào", 8, 8, "{{name}}").value)
+      .toBe("Xin chào {{name}}");
+    expect(insertAtCursor("total", 5, 5, " * ").value).toBe("total * ");
   });
 });
 

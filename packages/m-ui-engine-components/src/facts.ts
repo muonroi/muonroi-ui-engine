@@ -79,9 +79,15 @@ export interface InsertResult {
   cursor: number;
 }
 
+const WORD_CHAR = /[\p{L}\p{N}_]/u;
+
 /**
  * Inserts `insert` into `value` replacing the [start, end) selection.
- * Out-of-range selections (no focus yet) append at the end.
+ * Out-of-range selections (no focus yet) append at the end. A space is
+ * added around the inserted token when it would otherwise stick to a
+ * neighbouring word (chip at the start of "price * 1.05" must give
+ * "total price * 1.05", not "totalprice * 1.05"); no space is added next
+ * to operators, brackets or slashes (URL paths, "price*total" stay tight).
  */
 export function insertAtCursor(
   value: string,
@@ -92,8 +98,19 @@ export function insertAtCursor(
   const len = value.length;
   const from = start === null || start === undefined || start < 0 || start > len ? len : start;
   const to = end === null || end === undefined || end < from || end > len ? from : end;
+  const before = from > 0 ? value[from - 1] : "";
+  const after = to < len ? value[to] : "";
+  const first = insert.charAt(0);
+  const last = insert.charAt(insert.length - 1);
+  const padBefore = !!insert && !!before && !/\s/.test(before) && !/\s/.test(first) &&
+    (WORD_CHAR.test(before) || "})*+=<>%&|".includes(before)) &&
+    (WORD_CHAR.test(first) || first === "{");
+  const padAfter = !!insert && !!after && !/\s/.test(after) && !/\s/.test(last) &&
+    (WORD_CHAR.test(after) || after === "{") &&
+    (WORD_CHAR.test(last) || last === "}");
+  const text = (padBefore ? " " : "") + insert + (padAfter ? " " : "");
   return {
-    value: value.slice(0, from) + insert + value.slice(to),
-    cursor: from + insert.length
+    value: value.slice(0, from) + text + value.slice(to),
+    cursor: from + text.length - (padAfter ? 1 : 0)
   };
 }

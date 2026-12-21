@@ -117,8 +117,8 @@ const CSS = `${MU_HOST_CSS}
 .secret-wrap { display: flex; gap: 6px; align-items: stretch; min-width: 0; max-width: 100%; }
 .secret-wrap input { flex: 1 1 auto; min-width: 0; }
 .secret-toggle { flex: none; display: inline-flex; align-items: center; justify-content: center;
-  width: 40px; border: 1px solid var(--_border); border-radius: 9px;
-  background: var(--_surface); color: var(--_muted); line-height: 0; }
+  gap: 5px; padding: 0 10px; border: 1px solid var(--_border); border-radius: 9px;
+  background: var(--_surface); color: var(--_muted); font-size: 12.5px; font-weight: 700; }
 .secret-toggle:hover { color: var(--_brand-dark); border-color: var(--_brand); }
 .info-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; min-width: 0; }
 .info-action { border-radius: 9px; padding: 8px 13px; font-weight: 700; max-width: 100%;
@@ -479,7 +479,7 @@ export class MuPropertiesPanel extends HTMLElementBase {
           autocomplete="off" spellcheck="false"/>
         <button type="button" class="secret-toggle" data-secret-toggle="${esc(field.key)}"
           aria-label="${esc(t(lang, "showSecret"))}" aria-pressed="false"
-          title="${esc(t(lang, "showSecret"))}">${iconSvg("eye", 17)}</button></div>`;
+          title="${esc(t(lang, "showSecret"))}">${iconSvg("eye", 17)}<span>${esc(t(lang, "show"))}</span></button></div>`;
     } else {
       control = `<input type="text" data-key="${esc(field.key)}"${disabled}
         value="${esc(value)}" placeholder="${esc(field.example ?? "")}"/>`;
@@ -597,7 +597,8 @@ export class MuPropertiesPanel extends HTMLElementBase {
         if (!input) return;
         const reveal = input.type === "password";
         input.type = reveal ? "text" : "password";
-        button.innerHTML = iconSvg(reveal ? "eyeOff" : "eye", 17);
+        button.innerHTML = iconSvg(reveal ? "eyeOff" : "eye", 17) +
+          `<span>${esc(t(this.lang, reveal ? "hide" : "show"))}</span>`;
         const label = t(this.lang, reveal ? "hideSecret" : "showSecret");
         button.setAttribute("aria-label", label);
         button.setAttribute("title", label);

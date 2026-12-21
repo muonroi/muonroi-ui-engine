@@ -215,10 +215,12 @@ describe("properties panel: secret field + info actions", () => {
     expect(input.value).toBe("s3cr3t");
     const toggle = root.querySelector<HTMLButtonElement>("[data-secret-toggle]")!;
     expect(toggle.getAttribute("aria-label")).toBe("Hiện giá trị");
+    expect(toggle.textContent).toContain("Hiện");
     toggle.click();
     expect(input.type).toBe("text");
     expect(toggle.getAttribute("aria-label")).toBe("Ẩn giá trị");
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(toggle.textContent).toContain("Ẩn");
     toggle.click();
     expect(input.type).toBe("password");
 
