@@ -442,6 +442,7 @@ export class MuPropertiesPanel extends HTMLElementBase {
     const node = this.currentNode;
     if (!node) return;
     const value = coerceFieldValue(field, raw);
+    if (JSON.stringify(node.config[field.key]) === JSON.stringify(value)) return;
     const config = { ...node.config, [field.key]: value };
     node.config = config; // internal copy only; host object untouched
     emit<MuPropertiesChangeDetail>(this, "change", {
@@ -477,6 +478,7 @@ export class MuPropertiesPanel extends HTMLElementBase {
         el.addEventListener("change", onInput);
       } else {
         el.addEventListener("input", onInput);
+        el.addEventListener("change", onInput);
       }
     });
     body.querySelectorAll<HTMLElement>("[data-chip-field]").forEach((chip) => {

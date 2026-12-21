@@ -193,3 +193,11 @@ describe("contract source events", () => {
     expect(source.contract).toBeNull();
   });
 });
+
+describe("canvas empty-hint regression", () => {
+  it("hidden empty hint is display:none (flex must not override [hidden])", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(new URL("../src/mu-workflow-canvas.ts", import.meta.url), "utf8");
+    expect(src).toContain(".empty[hidden] { display: none; }");
+  });
+});

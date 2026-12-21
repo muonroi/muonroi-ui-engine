@@ -114,12 +114,13 @@ svg.edges path.edge-hit { pointer-events: stroke; cursor: pointer; }
 .port-true { top: calc(32% - 9px); background: var(--_ok); }
 .port-false { top: calc(68% - 9px); background: var(--_bad); }
 .port-plain { top: calc(50% - 9px); }
-.port-label { position: absolute; right: 20px; top: 50%; transform: translateY(-50%);
+.port-label { position: absolute; left: 22px; background: var(--_surface); padding: 0 4px; border-radius: 6px; top: 50%; transform: translateY(-50%);
   font-size: 11px; font-weight: 800; white-space: nowrap; }
 .port-true .port-label { color: var(--_ok); }
 .port-false .port-label { color: var(--_bad); }
 .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   text-align: center; color: var(--_muted); padding: 24px; pointer-events: none; font-weight: 650; }
+.empty[hidden] { display: none; }
 .empty.single { align-items: flex-end; padding-bottom: 28px; }
 `;
 
