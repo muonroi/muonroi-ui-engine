@@ -241,3 +241,25 @@ describe("registration", () => {
     expect(() => defineMuComponents()).not.toThrow();
   });
 });
+
+describe("i18n robustness (regression: reading 'vi' of undefined)", () => {
+  it("t() never throws on a missing key", async () => {
+    const { t } = await import("../src/i18n.js");
+    expect(t("vi", "connectHint")).toContain("Kéo");
+    // Simulates a stale cached i18n module missing newer keys.
+    expect(t("vi", "noSuchKey" as never)).toBe("noSuchKey");
+  });
+  it("localized() tolerates undefined/string/partial labels", async () => {
+    const { localized } = await import("../src/i18n.js");
+    expect(localized(undefined, "vi")).toBe("");
+    expect(localized("Nhãn", "vi")).toBe("Nhãn");
+    expect(localized({ en: "Only EN" } as never, "vi")).toBe("Only EN");
+  });
+  it("palette search tolerates nodes missing label/description/group", async () => {
+    const { filterPaletteGroups } = await import("../src/palette.js");
+    const contract = { contractVersion: "x", nodes: [
+      { type: "a" }, { type: "b", label: { vi: "B" }, group: { vi: "G", en: "G" } }
+    ] } as never;
+    expect(() => filterPaletteGroups(contract, "b", "vi")).not.toThrow();
+  });
+});

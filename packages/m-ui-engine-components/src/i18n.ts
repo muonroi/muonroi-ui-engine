@@ -12,8 +12,12 @@ export function normalizeLang(value: string | null | undefined): MuLang {
 }
 
 /** Picks the localized string for `lang`, falling back to the other language. */
-export function localized(text: LocalizedText | undefined, lang: MuLang): string {
+export function localized(
+  text: LocalizedText | string | undefined | null,
+  lang: MuLang
+): string {
   if (!text) return "";
+  if (typeof text === "string") return text;
   return text[lang] || text.vi || text.en || "";
 }
 
@@ -78,5 +82,8 @@ const STRINGS = {
 export type MuStringKey = keyof typeof STRINGS;
 
 export function t(lang: MuLang, key: MuStringKey): string {
-  return STRINGS[key][lang];
+  // Never throw on a missing key (e.g. a stale cached i18n module mixed
+  // with newer components): fall back to the other language, then the key.
+  const entry = (STRINGS as Record<string, { vi: string; en: string } | undefined>)[key];
+  return entry?.[lang] || entry?.vi || entry?.en || key;
 }

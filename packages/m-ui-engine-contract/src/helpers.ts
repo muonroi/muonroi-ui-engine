@@ -17,10 +17,11 @@ export interface PaletteGroup {
 export function paletteGroups(contract: UiContract): PaletteGroup[] {
   const groups = new Map<string, PaletteGroup>();
   for (const node of contract.nodes) {
-    const key = `${node.group.vi}\u0000${node.group.en}`;
+    const group = node.group ?? { vi: "Khác", en: "Other" };
+    const key = `${group.vi ?? ""}\u0000${group.en ?? ""}`;
     let entry = groups.get(key);
     if (!entry) {
-      entry = { group: node.group, nodes: [] };
+      entry = { group, nodes: [] };
       groups.set(key, entry);
     }
     entry.nodes.push(node);

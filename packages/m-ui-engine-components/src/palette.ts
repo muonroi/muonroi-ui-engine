@@ -56,10 +56,10 @@ export function filterPaletteGroups(
           [
             node.type,
             localized(node.label, lang),
-            node.label.vi,
-            node.label.en,
-            node.description.vi,
-            node.description.en,
+            node.label?.vi,
+            node.label?.en,
+            node.description?.vi,
+            node.description?.en,
             localized(group.group, lang)
           ].join(" ")
         ).includes(q)

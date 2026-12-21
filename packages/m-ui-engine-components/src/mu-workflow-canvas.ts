@@ -366,8 +366,27 @@ export class MuWorkflowCanvas extends HTMLElementBase {
     this.emitChange("graph");
   }
 
+  private fitPending = false;
+
   fitToView(): void {
     const viewport = this.root?.querySelector<HTMLElement>(".viewport");
+    if (viewport && this.currentGraph.nodes.length &&
+        (viewport.clientWidth < 50 || viewport.clientHeight < 50)) {
+      // Canvas is hidden (inactive tab): fitting now would use a bogus
+      // size and park nodes off-screen. Retry once it becomes visible.
+      if (!this.fitPending && typeof ResizeObserver !== "undefined") {
+        this.fitPending = true;
+        const ro = new ResizeObserver(() => {
+          if (viewport.clientWidth >= 50 && viewport.clientHeight >= 50) {
+            ro.disconnect();
+            this.fitPending = false;
+            this.fitToView();
+          }
+        });
+        ro.observe(viewport);
+      }
+      return;
+    }
     if (!viewport || !this.currentGraph.nodes.length) {
       this.zoom = 0.85; this.panX = 0; this.panY = 0; this.applyTransform();
       return;

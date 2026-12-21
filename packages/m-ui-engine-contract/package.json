@@ -1,6 +1,6 @@
 {
   "name": "@muonroi/ui-engine-contract",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Muonroi UI contract types, validation and loader (OSS)",
   "type": "module",
   "main": "dist/index.cjs",
