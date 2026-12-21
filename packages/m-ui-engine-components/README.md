@@ -204,6 +204,28 @@ shell.user = session.user;           // from client.auth.login()
 shell.tenants = await client.admin.tenants(); // host admin only
 ```
 
+**Focus mode** (0.7.0): `shell.focusMode = true` (or the `focus` attribute)
+hides the sidebar and topbar so an editor (canvas + palette + properties)
+fills the viewport without re-rendering or losing state. `Esc` exits focus
+mode automatically; both paths emit `focus-change` `{focus}` so the host
+can sync its own chrome (e.g. fit-to-view on entry, restore scroll on exit).
+`shell.toggleFocus()` flips it.
+
+### `<mu-presence>`
+
+Realtime presence bar (0.7.0): who is online in the tenant and which
+workflow each person is viewing/editing. Feed it from your SignalR (or any
+realtime) connection; users are deduped by `userId`/`email`, co-editors of
+`current-workflow` are highlighted, and a warning shows when more than one
+person is editing that workflow.
+
+```js
+presence.currentWorkflow = "Quy trình tính giá";
+presence.users = [
+  { userId: 1, displayName: "An", workflowName: "Quy trình tính giá", mode: "editing" }
+];
+```
+
 ## Theming (design tokens)
 
 Set `--mu-*` variables on any ancestor; they inherit through shadow DOM:

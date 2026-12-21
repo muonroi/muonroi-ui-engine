@@ -5,6 +5,7 @@
  */
 import { MuAppShell } from "./mu-app-shell.js";
 import { MuNodePalette } from "./mu-node-palette.js";
+import { MuPresence } from "./mu-presence.js";
 import { MuPropertiesPanel } from "./mu-properties-panel.js";
 import { MuWorkflowCanvas } from "./mu-workflow-canvas.js";
 
@@ -15,7 +16,8 @@ export function defineMuComponents(): void {
     ["mu-workflow-canvas", MuWorkflowCanvas],
     ["mu-node-palette", MuNodePalette],
     ["mu-properties-panel", MuPropertiesPanel],
-    ["mu-app-shell", MuAppShell]
+    ["mu-app-shell", MuAppShell],
+    ["mu-presence", MuPresence]
   ];
   for (const [name, ctor] of defs) {
     if (!registry.get(name)) registry.define(name, ctor);

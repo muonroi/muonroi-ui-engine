@@ -116,6 +116,9 @@ export interface WorkflowPayload {
   edges?: unknown[];
   /** Set by publish(): ask the backend to publish on save. */
   publish?: boolean;
+  /** Optimistic-concurrency guard: version the editor loaded. The backend
+   * returns 409 { code: "version-conflict", currentVersion } on mismatch. */
+  expectedVersion?: number;
   [key: string]: unknown;
 }
 
@@ -384,4 +387,56 @@ export interface UiOptions {
   editions: string[];
   permissions: UiOptionPermission[];
   [key: string]: unknown;
+}
+
+/** Realtime Studio events (SignalR hub /hubs/studio, tenant-scoped). */
+export interface PresenceUser {
+  connectionId: string;
+  userId: number;
+  displayName: string;
+  email: string;
+  workflowName?: string | null;
+  mode: "viewing" | "editing" | string;
+  connectedAt?: string;
+}
+export interface PresenceChangedEvent {
+  tenantId: string;
+  users: PresenceUser[];
+}
+export interface WorkflowSavedEvent {
+  tenantId: string;
+  workflowId: number;
+  name: string;
+  version: number;
+  status: string;
+  savedBy: string;
+  savedByName?: string | null;
+  savedAt?: string;
+}
+export interface RunStartedEvent {
+  tenantId: string;
+  workflowName: string;
+  triggerType: string;
+  startedAt?: string;
+}
+export interface RunProgressEvent {
+  tenantId: string;
+  workflowName: string;
+  nodeId: string;
+  label: string;
+  type: string;
+  status: string;
+  durationMs: number;
+  effect?: string;
+  error?: string | null;
+}
+export interface RunCompletedEvent {
+  tenantId: string;
+  runId: string;
+  workflowName: string;
+  triggerType: string;
+  status: string;
+  durationMs: number;
+  error?: string | null;
+  finishedAt?: string;
 }

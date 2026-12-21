@@ -24,6 +24,7 @@ export * from "./mu-workflow-canvas.js";
 export * from "./mu-node-palette.js";
 export * from "./mu-properties-panel.js";
 export * from "./mu-app-shell.js";
+export * from "./mu-presence.js";
 export * from "./register.js";
 
 declare global {
@@ -32,5 +33,6 @@ declare global {
     "mu-node-palette": import("./mu-node-palette.js").MuNodePalette;
     "mu-properties-panel": import("./mu-properties-panel.js").MuPropertiesPanel;
     "mu-app-shell": import("./mu-app-shell.js").MuAppShell;
+    "mu-presence": import("./mu-presence.js").MuPresence;
   }
 }

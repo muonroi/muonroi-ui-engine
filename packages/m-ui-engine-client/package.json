@@ -1,6 +1,6 @@
 {
   "name": "@muonroi/ui-engine-client",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Typed Muonroi API client: contract, license/activation, Studio workflows, agent, PDF and decision tables (OSS)",
   "type": "module",
   "main": "dist/index.cjs",

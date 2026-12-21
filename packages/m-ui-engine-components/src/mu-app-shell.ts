@@ -14,6 +14,9 @@
  *   shell.addEventListener("navigate", e => show(e.detail.id));
  *   shell.addEventListener("logout", () => …);
  *   shell.addEventListener("tenant-change", e => …e.detail.tenantId);
+ *   shell.focusMode = true;  // hide sidebar + topbar (editor focus mode)
+ *   shell.addEventListener("focus-change", e => …e.detail.focus);
+ *   // Esc exits focus mode automatically and emits focus-change.
  *
  * The host app decides which nav items exist (permission filtering); the
  * shell only renders. On narrow screens the sidebar becomes an overlay
@@ -35,6 +38,7 @@ export interface MuNavItem {
 
 export interface MuNavigateDetail { id: string }
 export interface MuTenantChangeDetail { tenantId: string }
+export interface MuFocusChangeDetail { focus: boolean }
 
 const CSS = `${MU_HOST_CSS}
 :host { height: 100%; }
@@ -89,6 +93,12 @@ nav .badge { margin-left: auto; background: rgba(255,255,255,.22); border-radius
   background: var(--_brand-soft); border: 1px solid var(--_border); border-radius: 9px;
   padding: 10px 12px; font-weight: 750; color: var(--_brand-dark); }
 .content { min-width: 0; }
+/* Focus mode: editor takes the whole viewport; sidebar/topbar hidden.
+   Content (canvas/palette/properties) keeps its state — nothing re-renders. */
+:host([focus]) .shell { grid-template-columns: minmax(0, 1fr); }
+:host([focus]) .sidebar, :host([focus]) .topbar, :host([focus]) .scrim { display: none; }
+:host([focus]) .main { height: 100vh; height: 100dvh; }
+:host([focus]) .content { flex: 1; min-height: 0; overflow: auto; }
 .scrim { display: none; }
 @media (max-width: 900px) {
   .shell { grid-template-columns: minmax(0, 1fr); }
@@ -102,7 +112,7 @@ nav .badge { margin-left: auto; background: rgba(255,255,255,.22); border-radius
 `;
 
 export class MuAppShell extends HTMLElementBase {
-  static observedAttributes = ["app-name", "app-subtitle", "tenant-name", "edition", "active", "lang"];
+  static observedAttributes = ["app-name", "app-subtitle", "tenant-name", "edition", "active", "lang", "focus"];
 
   private items: MuNavItem[] = [];
   private currentUser: AuthUser | null = null;
@@ -133,6 +143,22 @@ export class MuAppShell extends HTMLElementBase {
   get lang(): MuLang { return normalizeLang(this.getAttribute("lang")); }
   set lang(value: string) { this.setAttribute("lang", value); }
 
+  /** Focus mode: sidebar + topbar hidden, content fills the viewport. */
+  get focusMode(): boolean { return this.hasAttribute("focus"); }
+  set focusMode(value: boolean) {
+    const next = !!value;
+    if (next === this.focusMode) return;
+    this.toggleAttribute("focus", next);
+    emit<MuFocusChangeDetail>(this, "focus-change", { focus: next });
+  }
+
+  toggleFocus(): void { this.focusMode = !this.focusMode; }
+
+  private onKeydown = (e: KeyboardEvent): void => {
+    if (e.key === "Escape" && this.focusMode && !e.defaultPrevented)
+      this.focusMode = false;
+  };
+
   connectedCallback(): void {
     if (!this.root) {
       this.root = this.attachShadow({ mode: "open" });
@@ -146,7 +172,12 @@ export class MuAppShell extends HTMLElementBase {
           </div>
         </div>`;
     }
+    document.addEventListener("keydown", this.onKeydown);
     this.render();
+  }
+
+  disconnectedCallback(): void {
+    document.removeEventListener("keydown", this.onKeydown);
   }
 
   attributeChangedCallback(): void {

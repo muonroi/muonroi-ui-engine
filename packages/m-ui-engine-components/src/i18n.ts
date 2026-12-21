@@ -77,6 +77,16 @@ const STRINGS = {
     vi: "Kéo bước tiếp theo từ danh sách bên trái vào đây, hoặc bấm vào một bước để thêm.",
     en: "Drag the next step from the list on the left, or click a step to add it."
   },
+  focusMode: { vi: "Toàn màn hình / Tập trung", en: "Fullscreen / Focus" },
+  exitFocus: { vi: "Thoát tập trung (Esc)", en: "Exit focus (Esc)" },
+  presenceOnline: { vi: "Đang trực tuyến", en: "Online now" },
+  presenceOffline: { vi: "Chưa kết nối trực tuyến", en: "Realtime not connected" },
+  presenceViewing: { vi: "đang xem", en: "viewing" },
+  presenceEditing: { vi: "đang sửa", en: "editing" },
+  presenceCoEditing: {
+    vi: "Có người khác cũng đang sửa quy trình này — lưu ý tránh ghi đè nhau.",
+    en: "Someone else is also editing this workflow — take care not to overwrite each other."
+  },
   connectHint: {
     vi: "Kéo từ cổng tròn cạnh phải của một bước tới bước tiếp theo để nối (bước có nhiều cổng ra như điều kiện Đúng/Sai hay vòng lặp Mỗi mục/Xong thì kéo từ đúng cổng cần nối), hoặc kéo ngược từ cổng trái. Bấm vào đường nối rồi nhấn Delete để xoá.",
     en: "Drag from a step's right-hand port to the next step to connect (steps with several output ports, e.g. a condition's True/False or a loop's Each item/After loop, connect from the specific port), or drag backwards from the left port. Click a connection and press Delete to remove it."
