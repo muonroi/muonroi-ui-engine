@@ -23,6 +23,7 @@ jobs:
           - packages/m-ui-engine-angular
           - packages/m-ui-engine-contract
           - packages/m-ui-engine-client
+          - packages/m-ui-engine-components
           - packages/m-ui-engine-rule-components
           - packages/m-ui-engine-signalr
           - packages/m-ui-engine-sync

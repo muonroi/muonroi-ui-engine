@@ -5,6 +5,7 @@
 - `@muonroi/ui-engine-core`
 - `@muonroi/ui-engine-contract`
 - `@muonroi/ui-engine-client`
+- `@muonroi/ui-engine-components`
 - `@muonroi/ui-engine-react`
 - `@muonroi/ui-engine-angular`
 - `Muonroi.Ui.Engine.Mvc`
@@ -33,6 +34,7 @@ as headless logic and, where a visual surface is needed, Web Components any fram
 | `@muonroi/ui-engine-core` | **Active** — runtime/state/logic core |
 | `@muonroi/ui-engine-contract` | **Active** — BE↔FE contract schema/types/loader |
 | `@muonroi/ui-engine-client` | **Active** — typed BE client SDK |
+| `@muonroi/ui-engine-components` | **Active** — OSS Web Components (workflow canvas, node palette, properties panel, SaaS app shell) over contract+client; framework-free, headless logic exported |
 | `@muonroi/ui-engine-rule-components` | Active (commercial) — visual surfaces over core |
 | `@muonroi/ui-engine-react` | Maintenance-only thin adapter |
 | `@muonroi/ui-engine-angular` | Maintenance-only thin adapter |

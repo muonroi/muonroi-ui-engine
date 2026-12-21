@@ -55,6 +55,15 @@ importers:
         specifier: workspace:^
         version: link:../m-ui-engine-contract
 
+  packages/m-ui-engine-components:
+    dependencies:
+      '@muonroi/ui-engine-client':
+        specifier: workspace:^
+        version: link:../m-ui-engine-client
+      '@muonroi/ui-engine-contract':
+        specifier: workspace:^
+        version: link:../m-ui-engine-contract
+
   packages/m-ui-engine-contract: {}
 
   packages/m-ui-engine-core:

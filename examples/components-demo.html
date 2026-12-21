@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Muonroi Web Components — nhúng thử không framework</title>
+<style>
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: #f4f7f7; color: #1d2a2a; }
+  .page { padding: 18px; }
+  .grid { display: grid; grid-template-columns: 270px minmax(0,1fr) 330px; gap: 14px;
+    align-items: start; }
+  .card { background: #fff; border-radius: 14px; padding: 16px;
+    box-shadow: 0 1px 5px rgba(0,0,0,.08); }
+  .card h2 { font-size: 16px; margin: 0 0 10px; }
+  mu-workflow-canvas { height: 560px; }
+  .muted { color: #5b6b6b; font-size: 13.5px; line-height: 1.55; }
+  .btn { background: #0c6b6b; color: #fff; border: 0; border-radius: 10px;
+    padding: 11px 16px; font: inherit; font-weight: 700; cursor: pointer; }
+  pre { background: #0b3d3d; color: #d9f2f2; border-radius: 12px; padding: 14px;
+    overflow: auto; font-size: 12.5px; max-height: 300px; }
+  @media (max-width: 1000px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<mu-app-shell id="shell" app-name="Muonroi" app-subtitle="Web Components nhúng thử"
+  tenant-name="Muonroi Store" edition="Enterprise" active="components" lang="vi">
+  <span slot="title">Nhúng thử Web Components</span>
+  <div class="page">
+    <p class="muted">Trang HTML trắng, không framework. Ba component dưới đây lấy danh sách
+      bước trực tiếp từ contract thật của backend
+      (<code>https://demo.muonroi.com/api/ui/contract</code>): kéo bước từ cột trái vào
+      canvas (hoặc bấm để thêm), kéo từ cổng tròn cạnh phải tới bước tiếp theo để nối —
+      bước điều kiện có hai cổng <b>Đúng/Sai</b> — rồi sửa cấu hình ở cột phải.
+      Thêm một loại bước ở backend là palette và form tự hiện, không cần sửa trang này.</p>
+    <p>
+      <button class="btn" id="simulateBackendNode" type="button">
+        Giả lập backend thêm loại bước mới</button>
+      <span class="muted" id="simulateStatus">Bấm để chèn một node definition mới vào
+        contract object — palette/form sẽ tự hiện bước “Gửi Zalo OA”.</span>
+    </p>
+    <div class="grid">
+      <section class="card">
+        <h2>Các bước</h2>
+        <mu-node-palette id="palette" lang="vi"
+          contract-url="https://demo.muonroi.com/api/ui/contract"></mu-node-palette>
+      </section>
+      <section class="card">
+        <h2>Canvas quy trình</h2>
+        <mu-workflow-canvas id="canvas" lang="vi"
+          contract-url="https://demo.muonroi.com/api/ui/contract"></mu-workflow-canvas>
+      </section>
+      <section class="card">
+        <h2>Cấu hình bước</h2>
+        <mu-properties-panel id="panel" lang="vi"
+          contract-url="https://demo.muonroi.com/api/ui/contract"></mu-properties-panel>
+        <h2 style="margin-top:18px">Graph JSON (sự kiện change)</h2>
+        <pre id="graphOut">{ "nodes": [], "edges": [] }</pre>
+      </section>
+    </div>
+  </div>
+</mu-app-shell>
+
+<script type="importmap">
+{"imports": {
+  "@muonroi/ui-engine-contract": "https://cdn.jsdelivr.net/npm/@muonroi/ui-engine-contract@0.2.0/dist/index.js",
+  "@muonroi/ui-engine-client": "https://cdn.jsdelivr.net/npm/@muonroi/ui-engine-client@0.3.1/dist/index.js",
+  "@muonroi/ui-engine-components": "https://cdn.jsdelivr.net/npm/@muonroi/ui-engine-components@0.3.0/dist/index.js"
+}}
+</script>
+<script type="module">
+  import { defineMuComponents, updateNodeConfig } from "@muonroi/ui-engine-components";
+  defineMuComponents();
+
+  const shell = document.querySelector("#shell");
+  const palette = document.querySelector("#palette");
+  const canvas = document.querySelector("#canvas");
+  const panel = document.querySelector("#panel");
+  const out = document.querySelector("#graphOut");
+
+  shell.navItems = [
+    { id: "dashboard", label: "Tổng quan", icon: "home" },
+    { id: "components", label: "Web Components", icon: "workflow" },
+    { id: "users", label: "Người dùng", icon: "users" }
+  ];
+  shell.user = { displayName: "Tài khoản demo", email: "demo@muonroi.com",
+    role: "Admin", tenantId: "default" };
+  shell.addEventListener("navigate", (e) => { shell.active = e.detail.id; });
+
+  canvas.graph = { nodes: [], edges: [] };
+  palette.addEventListener("add-node", (e) => canvas.addNodeByType(e.detail.type));
+  canvas.addEventListener("select", (e) => { panel.node = e.detail.node; });
+  canvas.addEventListener("change", (e) => {
+    out.textContent = JSON.stringify(e.detail.graph, null, 2);
+  });
+  panel.addEventListener("change", (e) => {
+    canvas.graph = updateNodeConfig(canvas.graph, e.detail.nodeId, e.detail.config);
+    out.textContent = JSON.stringify(canvas.graph, null, 2);
+  });
+
+  // Proof of the contract-driven claim: fetch the real contract, append one
+  // node definition the way a backend release would, hand the object to the
+  // components — palette, canvas ports and the config form pick it up.
+  document.querySelector("#simulateBackendNode").addEventListener("click", async () => {
+    const status = document.querySelector("#simulateStatus");
+    status.textContent = "Đang tải contract thật…";
+    const contract = await (await fetch("https://demo.muonroi.com/api/ui/contract")).json();
+    if (!contract.nodes.some((n) => n.type === "zalo-oa")) {
+      contract.nodes.push({
+        type: "zalo-oa",
+        label: { vi: "Gửi Zalo OA", en: "Send Zalo OA" },
+        group: { vi: "Tích hợp", en: "Integrations" },
+        description: { vi: "Gửi tin nhắn Zalo Official Account cho khách",
+          en: "Send a Zalo Official Account message" },
+        icon: "bell",
+        ports: {
+          inputs: [{ kind: "input", label: { vi: "Đầu vào", en: "Input" } }],
+          outputs: [{ kind: "dependsOn", label: { vi: "Tiếp theo", en: "Next" } }]
+        },
+        config: [
+          { key: "templateId", type: "string", required: true, default: "ORDER_CONFIRMED",
+            options: ["ORDER_CONFIRMED", "PROMO", "OTP"],
+            label: { vi: "Mẫu tin nhắn", en: "Message template" },
+            description: { vi: "Mẫu đã duyệt trên Zalo OA", en: "Approved Zalo OA template" } },
+          { key: "message", type: "string", required: false, default: "Xin chào {name}!",
+            label: { vi: "Nội dung", en: "Message" },
+            description: { vi: "Chèn {name}, {total}…", en: "Use {name}, {total}…" } }
+        ]
+      });
+    }
+    palette.contract = contract;
+    canvas.contract = contract;
+    panel.contract = contract;
+    status.textContent = "Đã thêm “Gửi Zalo OA” vào contract — tìm trong palette " +
+      "(nhóm Tích hợp), thêm vào canvas và xem form tự sinh ở cột phải.";
+  });
+</script>
+</body>
+</html>

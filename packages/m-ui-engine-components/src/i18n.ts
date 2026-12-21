@@ -1,0 +1,66 @@
+/**
+ * Minimal vi/en i18n for the OSS components. Node labels/descriptions come
+ * from the backend contract (LocalizedText); only component chrome (search
+ * box, buttons, empty states) is translated here.
+ */
+import type { LocalizedText } from "@muonroi/ui-engine-contract";
+
+export type MuLang = "vi" | "en";
+
+export function normalizeLang(value: string | null | undefined): MuLang {
+  return value === "en" ? "en" : "vi";
+}
+
+/** Picks the localized string for `lang`, falling back to the other language. */
+export function localized(text: LocalizedText | undefined, lang: MuLang): string {
+  if (!text) return "";
+  return text[lang] || text.vi || text.en || "";
+}
+
+const STRINGS = {
+  searchSteps: { vi: "Tìm bước…", en: "Search steps…" },
+  noStepsFound: {
+    vi: "Không tìm thấy bước nào khớp. Thử từ khác.",
+    en: "No steps match. Try another keyword."
+  },
+  loadingContract: { vi: "Đang tải danh sách bước…", en: "Loading steps…" },
+  contractError: {
+    vi: "Chưa tải được danh sách bước từ máy chủ.",
+    en: "Could not load the step list from the server."
+  },
+  dragOrClick: { vi: "Kéo vào canvas hoặc bấm để thêm", en: "Drag onto the canvas or click to add" },
+  trueBranch: { vi: "Đúng", en: "True" },
+  falseBranch: { vi: "Sai", en: "False" },
+  nextStep: { vi: "Tiếp theo", en: "Next" },
+  inputPort: { vi: "Đầu vào", en: "Input" },
+  zoomIn: { vi: "Phóng to", en: "Zoom in" },
+  zoomOut: { vi: "Thu nhỏ", en: "Zoom out" },
+  fitView: { vi: "Vừa khung", en: "Fit to view" },
+  deleteStep: { vi: "Xoá bước", en: "Delete step" },
+  duplicateStep: { vi: "Nhân bản bước", en: "Duplicate step" },
+  emptyCanvas: {
+    vi: "Kéo bước đầu tiên từ danh sách bên trái vào đây, hoặc bấm vào một bước để thêm.",
+    en: "Drag the first step from the list on the left, or click a step to add it."
+  },
+  selectStepToEdit: {
+    vi: "Bấm vào một bước trên canvas để sửa tại đây.",
+    en: "Select a step on the canvas to edit it here."
+  },
+  required: { vi: "bắt buộc", en: "required" },
+  on: { vi: "Bật", en: "On" },
+  off: { vi: "Tắt", en: "Off" },
+  logout: { vi: "Đăng xuất", en: "Log out" },
+  tenant: { vi: "Shop / Tenant", en: "Shop / Tenant" },
+  edition: { vi: "Gói", en: "Edition" },
+  menu: { vi: "Mở menu", en: "Open menu" },
+  connectHint: {
+    vi: "Kéo từ cổng tròn cạnh phải của một bước tới bước tiếp theo để nối (bước điều kiện có hai cổng Đúng/Sai).",
+    en: "Drag from a step's right-hand port to the next step to connect (condition steps have True/False ports)."
+  }
+} as const;
+
+export type MuStringKey = keyof typeof STRINGS;
+
+export function t(lang: MuLang, key: MuStringKey): string {
+  return STRINGS[key][lang];
+}
