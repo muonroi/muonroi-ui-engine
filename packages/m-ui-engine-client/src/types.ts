@@ -200,6 +200,30 @@ export interface AuthUser {
   email?: string;
   displayName?: string;
   tenantId?: string;
+  /** "Admin" | "User" within the tenant. */
+  role?: string;
+  /** Host-side platform admin (manages tenants). */
+  isHostAdmin?: boolean;
+  /** Feature permissions, e.g. "workflows.manage", "users.manage". */
+  permissions?: string[];
+  [key: string]: unknown;
+}
+
+export interface TenantSummary {
+  tenantId: string;
+  shopName?: string;
+  edition?: string;
+  subscriptionStatus?: string;
+  userCount?: number;
+  [key: string]: unknown;
+}
+
+export interface DashboardStats {
+  tenantId?: string;
+  edition?: string;
+  licenseTier?: string;
+  counts?: Record<string, number>;
+  recentRuns?: Array<Record<string, unknown>>;
   [key: string]: unknown;
 }
 

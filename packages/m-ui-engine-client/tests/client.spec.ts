@@ -260,3 +260,20 @@ describe("user auth (0.3.0)", () => {
     expect(calls.at(-1)!.init?.headers?.["Authorization"]).toBe("Bearer session-9");
   });
 });
+
+describe("admin API (0.3.1)", () => {
+  it("tenants/users/dashboard carry the session Bearer", async () => {
+    const { calls, fetchImpl } = stubFetch(() => jsonResponse(200, []));
+    const client = createMuonroiClient({ ...base, authToken: "session-1", fetchImpl });
+    await client.admin.tenants();
+    await client.admin.users("fashion-shop");
+    await client.admin.dashboard();
+    expect(calls.map((c) => c.url)).toEqual([
+      "https://demo.test/api/admin/tenants",
+      "https://demo.test/api/admin/users?tenantId=fashion-shop",
+      "https://demo.test/api/admin/dashboard"
+    ]);
+    for (const call of calls)
+      expect(call.init?.headers?.["Authorization"]).toBe("Bearer session-1");
+  });
+});

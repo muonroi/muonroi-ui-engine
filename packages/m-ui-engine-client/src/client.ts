@@ -7,6 +7,7 @@ import type {
   ActivationTokenResult,
   AuthSession,
   AuthUser,
+  DashboardStats,
   AgentWorkflowPayload,
   DecisionTablePayload,
   FeelEvaluatePayload,
@@ -23,6 +24,7 @@ import type {
   RunManualPayload,
   RunSummary,
   SimulatePayload,
+  TenantSummary,
   WorkflowPayload,
   WorkflowSummary
 } from "./types.js";
@@ -58,6 +60,15 @@ export interface MuonroiClient {
     token(): string | undefined;
     /** Restore/clear a session token without calling the backend. */
     setToken(token: string | undefined): void;
+  };
+  /** SaaS-shell admin API (login required; 403 without the permission). */
+  admin: {
+    /** Host admin only: all tenants with edition/subscription. */
+    tenants(): Promise<TenantSummary[]>;
+    /** Tenant admin: users of own tenant (host may pass tenantId). */
+    users(tenantId?: string): Promise<AuthUser[]>;
+    /** Tenant-scoped dashboard counts + license tier. */
+    dashboard(): Promise<DashboardStats>;
   };
   workflows: {
     list(): Promise<WorkflowSummary[]>;
@@ -199,6 +210,13 @@ export function createMuonroiClient(options: MuonroiClientOptions): MuonroiClien
       me: () => request({ path: "/api/auth/me", auth: "user" }),
       token: () => authToken,
       setToken: (token) => { authToken = token; }
+    },
+
+    admin: {
+      tenants: () => request({ path: "/api/admin/tenants", auth: "user" }),
+      users: (tenantId) =>
+        request({ path: "/api/admin/users", query: { tenantId }, auth: "user" }),
+      dashboard: () => request({ path: "/api/admin/dashboard", auth: "user" })
     },
 
     workflows: {
