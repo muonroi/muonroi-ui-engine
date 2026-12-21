@@ -21,7 +21,8 @@ jobs:
           - packages/m-ui-engine-core
           - packages/m-ui-engine-react
           - packages/m-ui-engine-angular
-          - packages/m-ui-engine-primeng
+          - packages/m-ui-engine-contract
+          - packages/m-ui-engine-client
           - packages/m-ui-engine-rule-components
           - packages/m-ui-engine-rule-components-primeng
           - packages/m-ui-engine-signalr
