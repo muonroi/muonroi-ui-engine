@@ -187,6 +187,14 @@ describe("field metadata: optionsSource / expression / labeled options (0.3.0)",
     expect(contract.nodes[0]!.config[1]!.optionsSource).toBe("decisionTables");
   });
 
+  it("treats present-but-null metadata as absent (.NET serializers)", () => {
+    const c = structuredClone(withFieldMeta()) as unknown as Record<string, any>;
+    c.nodes[0].config[0].optionsSource = null;
+    c.nodes[0].config[0].expression = null;
+    c.nodes[0].config[0].secret = null;
+    expect(validateContract(c)).toEqual({ valid: true, errors: [] });
+  });
+
   it("rejects malformed optionsSource / expression with paths", () => {
     const bad = withFieldMeta() as unknown as {
       nodes: Array<{ config: Array<Record<string, unknown>> }>;

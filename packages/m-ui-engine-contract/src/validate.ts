@@ -51,14 +51,15 @@ function checkPorts(value: unknown, path: string, errors: string[]): void {
 
 /** optionsSource / secret / expression metadata shape (0.3.0). */
 function checkFieldMeta(field: Record<string, unknown>, p: string, errors: string[]): void {
-  if (field.secret !== undefined && typeof field.secret !== "boolean") {
+  // Present-but-null metadata (common from .NET serializers) means absent.
+  if (field.secret !== undefined && field.secret !== null && typeof field.secret !== "boolean") {
     errors.push(`${p}.secret must be a boolean when present`);
   }
-  if (field.optionsSource !== undefined &&
+  if (field.optionsSource !== undefined && field.optionsSource !== null &&
       (typeof field.optionsSource !== "string" || field.optionsSource.length === 0)) {
     errors.push(`${p}.optionsSource must be a non-empty string when present`);
   }
-  if (field.expression === undefined) return;
+  if (field.expression === undefined || field.expression === null) return;
   if (!isRecord(field.expression)) {
     errors.push(`${p}.expression must be an object {format, operators?}`);
     return;
