@@ -9,3 +9,5 @@ __pycache__/
 *.tsbuildinfo
 *.pem
 *.snk
+
+artifacts/

@@ -26,7 +26,7 @@ as headless logic and, where a visual surface is needed, Web Components any fram
 | ~~`@muonroi/ui-engine-primeng`~~ | **Removed 2026-12-21** — PrimeNG adapters removed; use core/Web Components directly in Angular apps |
 | ~~`@muonroi/ui-engine-rule-components-primeng`~~ | **Removed 2026-12-21** |
 | `@muonroi/ui-engine-signalr`, `@muonroi/ui-engine-sync` | Logic folds into core client; packages maintenance-only |
-| `Muonroi.Ui.Engine.Mvc` | BE host bridge; slimming in Phase 4 (`AddMuonroiUiEngine()`) |
+| `Muonroi.Ui.Engine.Mvc` | **Active** — one-line .NET host (`AddMuonroiUiEngine()` + `MapMuonroiUiEngine()`), composes with muonroi-building-block |
 
 ## Install
 
@@ -65,6 +65,25 @@ await MLoadRuleEngineCustomElements({ activationProof });
 ```
 
 On ASP.NET MVC hosts, the companion package gives you manifest loading, HTML helpers, and tag helpers for server-rendered entry points.
+
+## .NET host in two lines
+
+An ASP.NET Core host embeds the UI contract (node catalog, activation token,
+options, embed page) with:
+
+```csharp
+builder.Services.AddMuonroiUiEngine(builder.Configuration);
+app.MapMuonroiUiEngine();
+```
+
+`POST /api/ui/activation-token` requires the host's own login (401 when
+anonymous) and stamps tenant/role/permission/license-tier claims into a
+short-lived JWT. When the host uses muonroi-building-block, license
+(`ILicenseGuard`), tenant (`ITenantContext`), current user
+(`ICurrentUserContext`) and token signing (`ITokenSigner`) are reused from DI
+automatically. Full guide, sample and integration notes:
+[docs/host-integration.md](./docs/host-integration.md) ·
+[samples/Muonroi.Ui.Engine.HostSample](./samples/Muonroi.Ui.Engine.HostSample).
 
 ## Package Families
 

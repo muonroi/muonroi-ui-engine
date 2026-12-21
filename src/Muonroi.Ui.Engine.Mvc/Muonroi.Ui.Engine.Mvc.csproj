@@ -1,15 +1,31 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net9.0</TargetFramework>
+    <TargetFrameworks>net8.0;net9.0</TargetFrameworks>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
     <PackageId>Muonroi.Ui.Engine.Mvc</PackageId>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <Authors>Muonroi</Authors>
-    <Description>Muonroi UI Engine MVC runtime client</Description>
+    <Description>One-line ASP.NET Core host for the Muonroi UI contract: AddMuonroiUiEngine() + MapMuonroiUiEngine() mount the node-catalog contract, activation-token, options and embed endpoints, composing with muonroi-building-block (Governance license, Tenancy, Auth signer, AuthZ) when present. Includes the MVC manifest/tag-helper bridge.</Description>
+    <PackageTags>muonroi;ui-engine;aspnetcore;workflow;contract;web-components</PackageTags>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/muonroi/muonroi-ui-engine</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/muonroi/muonroi-ui-engine</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <!-- muonroi-building-block abstractions: license (ILicenseGuard), tenant
+         (ITenantContext) and identity/signing (ICurrentUserContext,
+         ITokenSigner) seams. Implementations (Muonroi.Governance,
+         Muonroi.Tenancy, Muonroi.Auth, Muonroi.AuthZ) are registered by the
+         host; this package only discovers them from DI. -->
+    <PackageReference Include="Muonroi.Core.Abstractions" Version="3.0.0" />
+    <PackageReference Include="Muonroi.Governance.Abstractions" Version="3.0.0" />
+    <PackageReference Include="Muonroi.Tenancy.Abstractions" Version="3.0.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
   </ItemGroup>
 </Project>
