@@ -9,9 +9,12 @@
  *   canvas.addEventListener("select", e => { panel.node = e.detail.node; });
  *
  * Interactions (extracted from the Studio canvas): drag nodes, drag from an
- * output port to a target node to connect (condition steps expose Đúng/Sai —
- * True/False — branch ports), drag backwards from an input port to a previous
- * node (branch steps must be dropped on their Đúng/Sai port), click-port-
+ * output port to a target node to connect (output ports come from the
+ * contract definition: plain steps one unlabelled port, condition steps
+ * Đúng/Sai — True/False, loop steps Mỗi mục/Xong vòng lặp — Each item/After
+ * loop, any future multi-port type likewise), drag backwards from an input
+ * port to a previous node (multi-port steps must be dropped on the intended
+ * port), click-port-
  * then-click-node as a fallback, click an edge to select it and Delete to
  * remove it, pan by dragging the background, zoom with the toolbar/wheel,
  * drop palette items, Delete key / buttons to remove or duplicate the
@@ -42,6 +45,10 @@ import {
 } from "./graph.js";
 import { iconSvg } from "./icons.js";
 import { localized, normalizeLang, t, type MuLang } from "./i18n.js";
+import {
+  outputEdgeColor, outputPortAnchorFraction, outputPortColor, outputPortFraction,
+  outputPortLabel, portLabelText, resolveOutputPorts
+} from "./ports.js";
 import { MU_HOST_CSS } from "./tokens.js";
 
 export interface MuCanvasChangeDetail {
@@ -117,11 +124,15 @@ svg.edges path.edge-hit { pointer-events: stroke; cursor: pointer; }
 .port:hover, .port-in:hover { transform: scale(1.25); }
 .port-true { top: calc(32% - 9px); background: var(--_ok); }
 .port-false { top: calc(68% - 9px); background: var(--_bad); }
+.port-each { background: var(--_brand); }
+.port-done { background: var(--_muted); }
 .port-plain { top: calc(50% - 9px); }
 .port-label { position: absolute; left: 22px; background: var(--_surface); padding: 0 4px; border-radius: 6px; top: 50%; transform: translateY(-50%);
   font-size: 11px; font-weight: 800; white-space: nowrap; }
 .port-true .port-label { color: var(--_ok); }
 .port-false .port-label { color: var(--_bad); }
+.port-each .port-label { color: var(--_brand); }
+.port-done .port-label { color: var(--_muted); }
 .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   text-align: center; color: var(--_muted); padding: 24px; pointer-events: none; font-weight: 650; }
 .empty[hidden] { display: none; }
@@ -416,11 +427,14 @@ export class MuWorkflowCanvas extends HTMLElementBase {
     return this.source.contract ? nodeByType(this.source.contract, node.type) : undefined;
   }
 
+  /** Kinds of the node's existing outgoing edges (port fallback pre-contract). */
+  private outgoingKinds(node: MuGraphNode): string[] {
+    return this.currentGraph.edges.filter((e) => e.from === node.id).map((e) => e.kind);
+  }
+
   private isBranchNode(node: MuGraphNode): boolean {
     return isBranchDef(this.defOf(node)) ||
-      this.currentGraph.edges.some(
-        (e) => e.from === node.id && (e.kind === "true" || e.kind === "false")
-      );
+      this.outgoingKinds(node).some((kind) => kind !== "dependsOn");
   }
 
   private emitChange(reason: MuCanvasChangeReason): void {
@@ -482,7 +496,7 @@ export class MuWorkflowCanvas extends HTMLElementBase {
   }
 
   private outAnchor(node: MuGraphNode, kind: string): [number, number] {
-    const frac = kind === "true" ? 0.32 : kind === "false" ? 0.68 : 0.5;
+    const frac = outputPortAnchorFraction(this.defOf(node), kind, this.outgoingKinds(node));
     return [node.x + NODE_W, round2(node.y + this.heightOf(node) * frac)];
   }
 
@@ -506,10 +520,9 @@ export class MuWorkflowCanvas extends HTMLElementBase {
       const from = byId.get(edge.from);
       const to = byId.get(edge.to);
       if (!from || !to) return "";
-      const color = edge.kind === "true" ? "var(--_ok)" : edge.kind === "false" ? "var(--_bad)" : "#7d9999";
+      const color = outputEdgeColor(edge.kind);
       const selected = index === this.selectedEdge;
-      const label = edge.kind === "true" ? t(lang, "trueBranch")
-        : edge.kind === "false" ? t(lang, "falseBranch") : "";
+      const label = outputPortLabel(this.defOf(from), edge.kind, lang);
       const [x1, y1] = this.outAnchor(from, edge.kind);
       const [x2, y2] = this.inAnchor(to);
       const labelHtml = label
@@ -527,8 +540,7 @@ export class MuWorkflowCanvas extends HTMLElementBase {
     }).join("");
     if (temp) {
       const mid = Math.max(50, Math.abs(temp.x2 - temp.x1) / 2);
-      const color = temp.kind === "true" ? "var(--_ok)"
-        : temp.kind === "false" ? "var(--_bad)" : "var(--_brand)";
+      const color = outputEdgeColor(temp.kind);
       html += `<path d="M ${temp.x1} ${temp.y1} C ${temp.x1 + mid} ${temp.y1}, ${temp.x2 - mid} ${temp.y2}, ${temp.x2} ${temp.y2}"
         fill="none" stroke="${color}" stroke-width="2.5" stroke-dasharray="6 4"/>`;
     }
@@ -545,7 +557,6 @@ export class MuWorkflowCanvas extends HTMLElementBase {
   private nodeHtml(node: MuGraphNode): string {
     const lang = this.lang;
     const def = this.defOf(node);
-    const branch = this.isBranchNode(node);
     const locked = isLockedType(this.locked, node.type);
     const state = this.states[node.id];
     const nodeIssues = this.issues[node.id] ?? [];
@@ -557,19 +568,25 @@ export class MuWorkflowCanvas extends HTMLElementBase {
         aria-label="${esc(t(lang, "inputPort"))}: ${esc(node.label)}"></button>`);
     }
     if (!this.isReadonly && hasOutput(def)) {
-      if (branch) {
+      // Ports come from the contract definition (any count/kinds); without
+      // one they are inferred from existing edges, else a plain port.
+      const outputs = resolveOutputPorts(def, this.outgoingKinds(node));
+      outputs.forEach((port, index) => {
+        const label = portLabelText(port, lang);
+        const color = outputPortColor(port.kind);
+        const top = Math.round(outputPortFraction(index, outputs.length) * 10000) / 100;
+        const cls = port.kind === "dependsOn" ? "port-plain"
+          : `port-${port.kind.replace(/[^A-Za-z0-9_-]/g, "-")}`;
         ports.push(
-          `<button class="port port-true" data-port="${esc(node.id)}" data-kind="true"
-             aria-label="${esc(t(lang, "trueBranch"))}: ${esc(node.label)}">
-             <span class="port-label">${esc(t(lang, "trueBranch"))}</span></button>`,
-          `<button class="port port-false" data-port="${esc(node.id)}" data-kind="false"
-             aria-label="${esc(t(lang, "falseBranch"))}: ${esc(node.label)}">
-             <span class="port-label">${esc(t(lang, "falseBranch"))}</span></button>`
+          `<button class="port ${esc(cls)}" data-port="${esc(node.id)}" data-kind="${esc(port.kind)}"
+             style="top:calc(${top}% - 9px);background:${color}"
+             aria-label="${esc(label || t(lang, "nextStep"))}: ${esc(node.label)}">` +
+          (label
+            ? `<span class="port-label" style="color:${color}">${esc(label)}</span>`
+            : "") +
+          `</button>`
         );
-      } else {
-        ports.push(`<button class="port port-plain" data-port="${esc(node.id)}" data-kind="dependsOn"
-          aria-label="${esc(t(lang, "nextStep"))}: ${esc(node.label)}"></button>`);
-      }
+      });
     }
     const actions = this.isReadonly || locked ? "" : `<div class="actions">
         <button data-act="duplicate" title="${esc(t(lang, "duplicateStep"))}">${iconSvg("copy", 14)}</button>
@@ -625,8 +642,8 @@ export class MuWorkflowCanvas extends HTMLElementBase {
     const nodesEl = this.root.querySelector<HTMLElement>(".nodes");
     if (!nodesEl) return;
     nodesEl.innerHTML = this.currentGraph.nodes.map((n) => this.nodeHtml(n)).join("");
-    // Measure real rendered heights before drawing edges: branch ports sit
-    // at 32%/68% of the actual height, which grows with summary/effect
+    // Measure real rendered heights before drawing edges: output ports sit
+    // at a fraction of the actual height, which grows with summary/effect
     // lines. offsetHeight is layout height in world units (the zoom
     // transform on .world does not affect it); 0 means not laid out yet.
     const measured = new Map<string, number>();

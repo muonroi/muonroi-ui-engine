@@ -6,7 +6,8 @@
  *
  * Graph document shape (the BE↔FE contract graphSchema):
  *   { workflow?, metadata?, nodes: [{id,type,label,x,y,config,order?}],
- *     edges: [{from,to,kind}] }   kind: "dependsOn" | "true" | "false"
+ *     edges: [{from,to,kind}] }   kind = an output port kind of the source
+ *     node ("dependsOn" plain, "true"/"false" condition, "each"/"done" loop…)
  */
 import type { UiContract, UiNodeDef } from "@muonroi/ui-engine-contract";
 import { nodeByType } from "@muonroi/ui-engine-contract";
@@ -27,7 +28,7 @@ export interface MuGraphNode {
 export interface MuGraphEdge {
   from: string;
   to: string;
-  /** "dependsOn" for a plain next-step edge, "true"/"false" for branches. */
+  /** Output port kind of the source node: "dependsOn", "true"/"false", "each"/"done", … */
   kind: string;
   [key: string]: unknown;
 }
@@ -67,23 +68,28 @@ export function defaultConfigFor(def: UiNodeDef | undefined): Record<string, unk
   return config;
 }
 
-/** Output port kinds a node definition offers, e.g. ["true","false"]. */
+/** Output port kinds a node definition offers, e.g. ["true","false"], ["each","done"]. */
 export function outputKinds(def: UiNodeDef | undefined): string[] {
-  return (def?.ports.outputs ?? []).map((p) => p.kind);
+  return (def?.ports?.outputs ?? []).map((p) => p.kind).filter(Boolean);
 }
 
+/**
+ * True when a node offers more than one way out (condition true/false, loop
+ * each/done, any future multi-port type), so connecting from it must name
+ * the port kind instead of assuming a plain next step.
+ */
 export function isBranchDef(def: UiNodeDef | undefined): boolean {
   const kinds = outputKinds(def);
-  return kinds.includes("true") && kinds.includes("false");
+  return kinds.length > 1 || (kinds.includes("true") && kinds.includes("false"));
 }
 
 export function hasInput(def: UiNodeDef | undefined): boolean {
   // Unknown def (contract not loaded yet): assume a normal step with input.
-  return def ? def.ports.inputs.length > 0 : true;
+  return def ? (def.ports?.inputs?.length ?? 0) > 0 : true;
 }
 
 export function hasOutput(def: UiNodeDef | undefined): boolean {
-  return def ? def.ports.outputs.length > 0 : true;
+  return def ? (def.ports?.outputs?.length ?? 0) > 0 : true;
 }
 
 /** Grid position for the next palette-added node (Studio layout constants). */
@@ -136,7 +142,7 @@ export type ConnectRejectReason =
   | "no-input"
   | "no-output"
   | "invalid-kind"
-  /** Reverse-connect dropped on a branch node body instead of its Đúng/Sai port. */
+  /** Reverse-connect dropped on a multi-port node body instead of one of its ports. */
   | "branch-port-required";
 
 /** Why a canvas `change` event fired (extra detail field, backward compatible). */
@@ -157,8 +163,9 @@ export interface ConnectResult {
 }
 
 /**
- * Connects two nodes. Branch nodes connect with kind "true"/"false", plain
- * steps with "dependsOn". Rejects self-loops, duplicates, edges into trigger
+ * Connects two nodes with the kind of the source output port used
+ * ("dependsOn" plain, "true"/"false" condition, "each"/"done" loop, …).
+ * Rejects self-loops, duplicates, edges into trigger
  * nodes (no input port), out of terminal nodes (no output port) and kinds
  * the source definition does not offer. Without a contract, only the
  * structural checks (self/duplicate/unknown) apply.
@@ -215,9 +222,10 @@ export function isLockedType(
 /**
  * Resolves the edge kind for a reverse connect (dragged from a target's
  * input port onto a previous node). Dropping on an output port passes that
- * port's kind; dropping on the node body (`droppedKind` null) is fine for
- * plain steps ("dependsOn") but ambiguous for branch steps, which must be
- * dropped on their Đúng/Sai (true/false) port.
+ * port's kind; dropping on the node body (`droppedKind` null) is fine when
+ * the source has a single way out (plain steps: "dependsOn") but ambiguous
+ * for multi-port steps (condition Đúng/Sai, loop Mỗi mục/Xong, …), which
+ * must be dropped on the intended port.
  */
 export function resolveReverseConnectKind(
   sourceDef: UiNodeDef | undefined,
@@ -228,7 +236,8 @@ export function resolveReverseConnectKind(
   if (isBranchDef(sourceDef) || sourceLooksBranch) {
     return { ok: false, reason: "branch-port-required" };
   }
-  return { ok: true, kind: "dependsOn" };
+  const kinds = outputKinds(sourceDef);
+  return { ok: true, kind: kinds.length === 1 ? kinds[0] : "dependsOn" };
 }
 
 /** Summary line for a node: host callback result, empty when none/throws. */

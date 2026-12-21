@@ -78,8 +78,8 @@ const STRINGS = {
     en: "Drag the next step from the list on the left, or click a step to add it."
   },
   connectHint: {
-    vi: "Kéo từ cổng tròn cạnh phải của một bước tới bước tiếp theo để nối (bước điều kiện có hai cổng Đúng/Sai), hoặc kéo ngược từ cổng trái. Bấm vào đường nối rồi nhấn Delete để xoá.",
-    en: "Drag from a step's right-hand port to the next step to connect (condition steps have True/False ports), or drag backwards from the left port. Click a connection and press Delete to remove it."
+    vi: "Kéo từ cổng tròn cạnh phải của một bước tới bước tiếp theo để nối (bước có nhiều cổng ra như điều kiện Đúng/Sai hay vòng lặp Mỗi mục/Xong thì kéo từ đúng cổng cần nối), hoặc kéo ngược từ cổng trái. Bấm vào đường nối rồi nhấn Delete để xoá.",
+    en: "Drag from a step's right-hand port to the next step to connect (steps with several output ports, e.g. a condition's True/False or a loop's Each item/After loop, connect from the specific port), or drag backwards from the left port. Click a connection and press Delete to remove it."
   }
 } as const;
 

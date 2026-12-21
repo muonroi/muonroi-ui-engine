@@ -33,7 +33,7 @@ with **no frontend release**.
   {"imports": {
     "@muonroi/ui-engine-contract": "https://cdn.jsdelivr.net/npm/@muonroi/ui-engine-contract@0.3.0/dist/index.js",
     "@muonroi/ui-engine-client": "https://cdn.jsdelivr.net/npm/@muonroi/ui-engine-client@0.4.0/dist/index.js",
-    "@muonroi/ui-engine-components": "https://cdn.jsdelivr.net/npm/@muonroi/ui-engine-components@0.5.0/dist/index.js"
+    "@muonroi/ui-engine-components": "https://cdn.jsdelivr.net/npm/@muonroi/ui-engine-components@0.6.0/dist/index.js"
   }}
   </script>
   <script type="module">
@@ -61,7 +61,8 @@ with **no frontend release**.
 
 That is the whole integration: drag steps from the palette (or click to
 add), drag from a step's right-hand port to the next step to connect —
-condition steps expose **Đúng/Sai** (True/False) branch ports — and edit the
+multi-port steps expose one labelled port per contract output (condition
+**Đúng/Sai**, loop **Mỗi mục/Xong vòng lặp**) — and edit the
 selected step in the schema-generated form. A runnable copy lives in
 [`examples/components-demo.html`](../../examples/components-demo.html) and on
 the live demo at <https://demo.muonroi.com/components-demo.html>.
@@ -97,9 +98,10 @@ cleared; node/edge selection is exclusive), `connect-error`
 `self | duplicate | unknown-node | no-input | no-output | invalid-kind |
 branch-port-required`, `contract-loaded` `{contract}`,
 `contract-error` `{error}`.
-Interactions: drag nodes, drag-or-click port-to-node connect (True/False
-branches), drag backwards from an input port to a previous node (branch
-steps must be dropped on their Đúng/Sai port, otherwise
+Interactions: drag nodes, drag-or-click port-to-node connect (output ports
+render generically from the contract definition — any count/kinds, labelled
+from the contract), drag backwards from an input port to a previous node
+(multi-port steps must be dropped on the intended port, otherwise
 `branch-port-required`), click an edge to select it and press Delete (or
 call `deleteSelectedEdge()`), background pan, toolbar/wheel zoom, palette
 drop (`text/node-type`), Delete key, duplicate/delete buttons on the
@@ -227,7 +229,9 @@ Full token list: `--mu-brand`, `--mu-brand-dark`, `--mu-brand-soft`,
 
 `addNodeToGraph`, `connectNodes`, `resolveReverseConnectKind`,
 `duplicateNode`, `removeNode`, `removeEdge`, `moveNode`, `updateNodeConfig`,
-`updateNodeLabel`, `defaultConfigFor`, `isBranchDef`, `isLockedType`,
+`updateNodeLabel`, `defaultConfigFor`, `isBranchDef`, `resolveOutputPorts`,
+`outputPortFraction`, `outputPortAnchorFraction`, `outputPortColor`,
+`outputEdgeColor`, `portLabelText`, `outputPortLabel`, `isLockedType`,
 `isEmptyishGraph`, `nodeSummaryText`, `nodeRuleCode`, `buildFormFields`,
 `applyFieldOverrides`, `coerceFieldValue`, `validateFormFields` (pass fact
 names as the third argument for unknown-fact expression errors),
@@ -245,6 +249,13 @@ the Muonroi Studio frontend so behaviour matches the reference app.
 - `contract-url` loads through `@muonroi/ui-engine-contract`'s ETag-aware
   loader; or pass a contract object you fetched yourself (e.g. via
   `@muonroi/ui-engine-client`).
+- Version 0.6.0 generalises canvas output ports from the contract
+  definition (`ports.outputs`): any number of ports, spread on the node's
+  right edge with contract labels and per-kind colours (condition
+  true/false, loop each/done, future kinds likewise), generic edge
+  anchor/colour/label and reverse-connect validation, plus `loop`, `merge`
+  and `subWorkflow` icons. Plain `dependsOn` and true/false graphs render
+  exactly as before.
 - Version 0.5.0 adds the data/expression picker driven by contract
   `expression` metadata (grouped fact chips by `source`, operator chips,
   precise in-place expression errors), localized enum labels, `secret`
