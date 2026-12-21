@@ -7,6 +7,27 @@ Muonroi UI Engine is the frontend and host-integration layer of the Muonroi ecos
 [![OSS License](https://img.shields.io/badge/license-open--core-green.svg)](https://docs.muonroi.com/docs/resources/COMMERCIAL-EDITIONS)
 [![Commercial Packages](https://img.shields.io/badge/commercial-rule%20components-blue.svg)](https://docs.muonroi.com/docs/resources/COMMERCIAL-EDITIONS)
 
+## Development policy: single TypeScript core (2026-12-21)
+
+Muonroi UI Engine is developed as **one framework-agnostic TypeScript core** that adapts
+to the Muonroi BE; any UI, in any framework (or none), consumes the core directly.
+Framework adapters are thin shells and receive **maintenance only** (bug fixes, security,
+compatibility) — no new features. New capability lands in core/contract/client first,
+as headless logic and, where a visual surface is needed, Web Components any framework can embed.
+
+| Package | Status |
+|---|---|
+| `@muonroi/ui-engine-core` | **Active** — runtime/state/logic core |
+| `@muonroi/ui-engine-contract` | **Active** — BE↔FE contract schema/types/loader |
+| `@muonroi/ui-engine-client` | **Active** — typed BE client SDK |
+| `@muonroi/ui-engine-rule-components` | Active (commercial) — visual surfaces over core |
+| `@muonroi/ui-engine-react` | Maintenance-only thin adapter |
+| `@muonroi/ui-engine-angular` | Maintenance-only thin adapter |
+| ~~`@muonroi/ui-engine-primeng`~~ | **Removed 2026-12-21** — PrimeNG adapters removed; use core/Web Components directly in Angular apps |
+| ~~`@muonroi/ui-engine-rule-components-primeng`~~ | **Removed 2026-12-21** |
+| `@muonroi/ui-engine-signalr`, `@muonroi/ui-engine-sync` | Logic folds into core client; packages maintenance-only |
+| `Muonroi.Ui.Engine.Mvc` | BE host bridge; slimming in Phase 4 (`AddMuonroiUiEngine()`) |
+
 ## Install
 
 ```bash
@@ -50,7 +71,8 @@ On ASP.NET MVC hosts, the companion package gives you manifest loading, HTML hel
 | Area | OSS packages | Commercial packages |
 | --- | --- | --- |
 | Core runtime | `@muonroi/ui-engine-core` | - |
-| Framework adapters | `@muonroi/ui-engine-react`, `@muonroi/ui-engine-angular`, `@muonroi/ui-engine-primeng` | `@muonroi/ui-engine-rule-components-primeng` |
+| Contract & API client | `@muonroi/ui-engine-contract`, `@muonroi/ui-engine-client` | - |
+| Framework adapters | `@muonroi/ui-engine-react`, `@muonroi/ui-engine-angular` | - |
 | Rule authoring | - | `@muonroi/ui-engine-rule-components` |
 | Realtime and sync | - | `@muonroi/ui-engine-signalr`, `@muonroi/ui-engine-sync` |
 | .NET host bridge | `Muonroi.Ui.Engine.Mvc` | - |
@@ -93,7 +115,7 @@ Install and verify the TypeScript workspace:
 pnpm install --frozen-lockfile
 pnpm build
 pnpm -r --if-present run type-check
-pnpm -r --if-present run lint
+pnpm lint
 pnpm test
 ```
 

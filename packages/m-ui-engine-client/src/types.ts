@@ -1,0 +1,188 @@
+import type { MuonroiAuthGroup, MuonroiLocale } from "./errors.js";
+
+/** Minimal structural fetch shape so tests/consumers can stub it easily. */
+export interface MuonroiFetchResponse {
+  status: number;
+  ok: boolean;
+  headers: { get(name: string): string | null };
+  text(): Promise<string>;
+  json(): Promise<unknown>;
+  blob(): Promise<Blob>;
+}
+
+export interface MuonroiFetchInit {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+  signal?: AbortSignal;
+}
+
+export type MuonroiFetchImpl = (input: string, init?: MuonroiFetchInit) => Promise<MuonroiFetchResponse>;
+
+export interface MuonroiRetryOptions {
+  /** Total attempts including the first. Default 3. */
+  attempts?: number;
+  /** First backoff delay in ms; doubles each retry. Default 200. */
+  baseDelayMs?: number;
+}
+
+export interface MuonroiClientOptions {
+  /** Backend origin, e.g. "https://muonroi-ecommerce-rule-engine.onrender.com". */
+  baseUrl: string;
+  /** Key for Studio/admin APIs, sent as X-Api-Key. */
+  apiKey?: string;
+  /** Key for /api/agent/* APIs, sent as X-Api-Key. Distinct from apiKey. */
+  agentApiKey?: string;
+  /**
+   * Pre-obtained frontend activation JWT. When set (or after
+   * `activationToken()` caches one), it is attached as Authorization: Bearer
+   * only to requests that opt in (`attachActivation: true` on `request()`,
+   * or auth group "activation") — e.g. future licensed-component calls.
+   * Ordinary Studio/agent calls do not send it.
+   */
+  activationToken?: string;
+  locale?: MuonroiLocale;
+  fetchImpl?: MuonroiFetchImpl;
+  /** Per-request timeout in ms. Default 30000; 0 disables. */
+  timeoutMs?: number;
+  /** Retry policy for idempotent methods; `false` disables. */
+  retry?: MuonroiRetryOptions | false;
+}
+
+export interface MuonroiRequestOptions {
+  method?: string;
+  /** Path starting with "/", resolved against baseUrl. */
+  path: string;
+  body?: unknown;
+  query?: Record<string, string | number | boolean | undefined | null>;
+  /** Credential group. Default "api". */
+  auth?: MuonroiAuthGroup;
+  /**
+   * Opt in to attaching the activation token as Authorization: Bearer.
+   * If no token is cached/provided yet, one is fetched first via
+   * POST /api/ui/activation-token.
+   */
+  attachActivation?: boolean;
+  headers?: Record<string, string>;
+  signal?: AbortSignal;
+  responseType?: "json" | "blob" | "text";
+  /** Override retry for this call (still idempotent-methods only). */
+  retry?: MuonroiRetryOptions | false;
+  timeoutMs?: number;
+}
+
+/* Payload/response shapes. Backends evolve, so these are intentionally
+ * permissive: known fields typed, everything else passed through. */
+
+export interface LicenseStatus {
+  valid?: boolean;
+  isValid?: boolean;
+  tier?: string;
+  features?: string[];
+  expiresAt?: string;
+  [key: string]: unknown;
+}
+
+export interface ActivationStatus {
+  activated?: boolean;
+  isActivated?: boolean;
+  tier?: string;
+  features?: string[];
+  expiresAt?: string;
+  [key: string]: unknown;
+}
+
+export interface ActivationTokenResult {
+  token: string;
+  /** ISO expiry when the backend reports one. */
+  expiresAt?: string;
+  /** Raw backend response. */
+  raw: Record<string, unknown>;
+}
+
+export interface WorkflowPayload {
+  id?: string | number;
+  name?: string;
+  graph?: unknown;
+  nodes?: unknown[];
+  edges?: unknown[];
+  /** Set by publish(): ask the backend to publish on save. */
+  publish?: boolean;
+  [key: string]: unknown;
+}
+
+export interface WorkflowSummary {
+  id: string | number;
+  name?: string;
+  status?: string;
+  updatedAt?: string;
+  [key: string]: unknown;
+}
+
+export interface SimulatePayload {
+  workflowId?: string | number;
+  graph?: unknown;
+  facts?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface RunManualPayload {
+  workflowId?: string | number;
+  facts?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface RunSummary {
+  id: string | number;
+  workflowId?: string | number;
+  status?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  [key: string]: unknown;
+}
+
+export interface LogQuery {
+  level?: string;
+  search?: string;
+  from?: string;
+  to?: string;
+  take?: number;
+  skip?: number;
+  [key: string]: string | number | boolean | undefined | null;
+}
+
+export interface PdfTemplatePayload {
+  id?: string | number;
+  name?: string;
+  template?: unknown;
+  [key: string]: unknown;
+}
+
+export interface DecisionTablePayload {
+  id?: string | number;
+  name?: string;
+  table?: unknown;
+  inputs?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface AgentWorkflowPayload {
+  name?: string;
+  graph?: unknown;
+  nodes?: unknown[];
+  edges?: unknown[];
+  [key: string]: unknown;
+}
+
+export interface FeelEvaluatePayload {
+  expression: string;
+  context?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface FeelEvaluateResult {
+  result?: unknown;
+  value?: unknown;
+  error?: string;
+  [key: string]: unknown;
+}

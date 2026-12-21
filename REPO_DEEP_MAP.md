@@ -9,11 +9,11 @@
 | Package | npm Name | Tier | Purpose |
 |---------|----------|------|---------|
 | m-ui-engine-core | @muonroi/ui-engine-core | OSS | Base runtime, contracts, manifest, adapters |
+| m-ui-engine-contract | @muonroi/ui-engine-contract | OSS | UiContract types, validation, ETag loader, palette helpers |
+| m-ui-engine-client | @muonroi/ui-engine-client | OSS | Typed Muonroi API client (contract/license/Studio/agent/PDF/decision tables) |
 | m-ui-engine-react | @muonroi/ui-engine-react | OSS | React wrappers via @lit/react |
 | m-ui-engine-angular | @muonroi/ui-engine-angular | OSS | Angular routing/menu mappers |
-| m-ui-engine-primeng | @muonroi/ui-engine-primeng | OSS | PrimeNG component mapping |
 | m-ui-engine-rule-components | @muonroi/ui-engine-rule-components | Commercial | Decision table, flow designer, FEEL, trace |
-| m-ui-engine-rule-components-primeng | @muonroi/ui-engine-rule-components-primeng | Commercial | PrimeNG rule component adapter |
 | m-ui-engine-signalr | @muonroi/ui-engine-signalr | Commercial | SignalR schema watcher |
 | m-ui-engine-sync | @muonroi/ui-engine-sync | Commercial | CLI sync tool |
 
@@ -58,16 +58,6 @@
 | | `MUiEngineAngularServiceBase` | Abstract API service base |
 | | `MLoadRuleEngineCustomElements()` | Bootstrap with tenant/header support |
 | | `MBindCustomElementEvent()` | Event binding helper |
-
----
-
-## 4. m-ui-engine-primeng (`packages/m-ui-engine-primeng/src/`)
-
-| File | Export | Purpose |
-|------|--------|---------|
-| index.ts | `MPrimeNgRenderAdapter` | PrimeNG component mapping |
-| | `MMapNavigationGroupsToPrimeNgMenu()` | Nav → PrimeNG menu |
-| | `MMapActionsToPrimeNgButtons()` | Actions → PrimeNG buttons |
 
 ---
 

@@ -1,4 +1,4 @@
-import { createStore } from "zustand/vanilla";
+import { createStore, type StateCreator } from "zustand/vanilla";
 import type {
   MDecisionTableCell,
   MDecisionTableColumn,
@@ -44,6 +44,13 @@ export type MDecisionTableStore = ReturnType<typeof MCreateDecisionTableStore>;
 
 const M_HISTORY_LIMIT = 50;
 
+type MStoreSet = Parameters<StateCreator<DecisionTableEditorState>>[0];
+type MStoreGet = Parameters<StateCreator<DecisionTableEditorState>>[1];
+
+/**
+ * Decision-table editor store, composed from three single-responsibility
+ * action slices: table IO, row/column editing, and history/versions.
+ */
 export function MCreateDecisionTableStore() {
   return createStore<DecisionTableEditorState>((set, get) => ({
     table: null,
@@ -54,7 +61,18 @@ export function MCreateDecisionTableStore() {
     versionHistory: [],
     versionSnapshots: {},
     history: { past: [], future: [] },
+    ...MCreateTableIoActions(set, get),
+    ...MCreateTableEditActions(set, get),
+    ...MCreateTableHistoryActions(set, get)
+  }));
+}
 
+/** Load / create / save the table itself. */
+function MCreateTableIoActions(
+  set: MStoreSet,
+  get: MStoreGet
+): Pick<DecisionTableEditorState, "loadTable" | "loadFirstTable" | "createNewTable" | "saveTable"> {
+  return {
     async loadTable(id, apiBase) {
       const response = await fetch(`${apiBase.replace(/\/$/, "")}/${id}`);
       if (!response.ok) {
@@ -127,8 +145,19 @@ export function MCreateDecisionTableStore() {
 
       const saved = (await response.json()) as MDecisionTableModel;
       set({ table: MNormalizeTable(saved), isDirty: false });
-    },
+    }
+  };
+}
 
+/** Row/column/cell editing plus hit-policy. */
+function MCreateTableEditActions(
+  set: MStoreSet,
+  get: MStoreGet
+): Pick<
+  DecisionTableEditorState,
+  "addRow" | "deleteRows" | "reorderRows" | "reorderColumns" | "addColumn" | "deleteColumn" | "updateCell" | "setHitPolicy"
+> {
+  return {
     addRow(afterRowId) {
       const state = get();
       const table = state.table;
@@ -351,8 +380,19 @@ export function MCreateDecisionTableStore() {
         },
         isDirty: true
       });
-    },
+    }
+  };
+}
 
+/** Undo/redo, validation, export, and version history. */
+function MCreateTableHistoryActions(
+  set: MStoreSet,
+  get: MStoreGet
+): Pick<
+  DecisionTableEditorState,
+  "undo" | "redo" | "validate" | "exportTable" | "loadHistory" | "loadVersionSnapshot"
+> {
+  return {
     undo() {
       const state = get();
       if (state.history.past.length === 0 || !state.table) {
@@ -510,7 +550,7 @@ export function MCreateDecisionTableStore() {
       });
       return snapshot;
     }
-  }));
+  };
 }
 
 function MCommitHistory(

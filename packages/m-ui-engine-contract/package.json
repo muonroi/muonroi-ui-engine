@@ -1,0 +1,33 @@
+{
+  "name": "@muonroi/ui-engine-contract",
+  "version": "0.2.0",
+  "description": "Muonroi UI contract types, validation and loader (OSS)",
+  "type": "module",
+  "main": "dist/index.cjs",
+  "module": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "vitest run"
+  },
+  "license": "Apache-2.0",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/muonroi/muonroi-ui-engine.git",
+    "directory": "packages/m-ui-engine-contract"
+  }
+}

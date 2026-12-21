@@ -1,0 +1,36 @@
+{
+  "name": "@muonroi/ui-engine-client",
+  "version": "0.2.0",
+  "description": "Typed Muonroi API client: contract, license/activation, Studio workflows, agent, PDF and decision tables (OSS)",
+  "type": "module",
+  "main": "dist/index.cjs",
+  "module": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "npm run -w @muonroi/ui-engine-contract build && node scripts/build.mjs",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@muonroi/ui-engine-contract": "workspace:^"
+  },
+  "license": "Apache-2.0",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/muonroi/muonroi-ui-engine.git",
+    "directory": "packages/m-ui-engine-client"
+  }
+}

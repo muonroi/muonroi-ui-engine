@@ -1,0 +1,1 @@
+{"compilerOptions":{"outDir":"dist","paths":{"@muonroi/ui-engine-contract":["../m-ui-engine-contract/dist/index.d.ts"]},"rootDir":"src"},"extends":"../../tsconfig.base.json","include":["src/**/*.ts"]}

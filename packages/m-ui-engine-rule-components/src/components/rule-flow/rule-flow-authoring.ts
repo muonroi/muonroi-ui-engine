@@ -8,8 +8,7 @@ import type {
   MRuleFlowEdge,
   MRuleFlowGraph,
   MRuleFlowMappingRow,
-  MRuleFlowNode,
-  MRuleFlowNodeType
+  MRuleFlowNode
 } from "../../models.js";
 import type {
   MRuleFlowContractLookupResponse,
@@ -190,6 +189,21 @@ export function MOrderRuleFlowGraph(
   };
 }
 
+/**
+ * Shared state for building per-node contract layers. The builders below are
+ * top-level single-responsibility functions over this context instead of
+ * closures nested inside one large function.
+ */
+interface MLayerBuildContext {
+  graph: MRuleFlowGraph;
+  context: MRuleFlowAuthoringContext;
+  nodesById: Map<string, MRuleFlowNode>;
+  incomingEdges: Map<string, MRuleFlowEdge[]>;
+  layerCache: Map<string, MNodeContractLayer>;
+  visiting: Set<string>;
+  currentFlowInput: MRuleFlowContractField[];
+}
+
 function MBuildNodeContractLayers(
   graph: MRuleFlowGraph,
   context: MRuleFlowAuthoringContext
@@ -202,459 +216,463 @@ function MBuildNodeContractLayers(
     incomingEdges.set(edge.target, bucket);
   }
 
-  const layerCache = new Map<string, MNodeContractLayer>();
-  const visiting = new Set<string>();
-
-  const resolveNodeType = (node: MRuleFlowNode): MRuleFlowNodeType => node.type;
-  const currentFlowInput = MResolveCurrentFlowInput(graph, context);
-
-  const buildVisibleScopeFromSource = (sourceId: string, edgeType: string): MRuleFlowContractField[] => {
-    const sourceNode = nodesById.get(sourceId);
-    if (!sourceNode) {
-      return [];
-    }
-
-    const sourceLayer = buildNodeLayer(sourceNode);
-    const upstream = MCloneFields(sourceLayer.upstreamScope?.fields ?? []);
-    const output = MCloneFields(sourceLayer.outputContract?.fields ?? []);
-    if (resolveNodeType(sourceNode) !== "condition") {
-      return MDeduplicateFields([...upstream, ...MFilterExposedFields(output)]);
-    }
-
-    const filteredOutput = edgeType === "on-false"
-      ? output.filter((field) => field.isResultPayload)
-      : output;
-    return MDeduplicateFields([...upstream, ...MFilterExposedFields(filteredOutput)]);
-  };
-
-  const buildFallbackScope = (node: MRuleFlowNode): MRuleFlowContractField[] => {
-    const dependsOn = node.data.dependsOn ?? context.nodeContractsById?.get(node.id)?.dependsOn ?? [];
-    if (dependsOn.length > 0) {
-      const matchedNodes = graph.nodes.filter((candidate) => candidate.ruleCode && dependsOn.includes(candidate.ruleCode));
-      return MDeduplicateFields(matchedNodes.flatMap((candidate) => buildVisibleScopeFromSource(candidate.id, "always")));
-    }
-
-    const order = node.data.order ?? context.nodeContractsById?.get(node.id)?.order ?? Number.MAX_SAFE_INTEGER;
-    const predecessors = graph.nodes.filter((candidate) => {
-      const candidateOrder = candidate.data.order ?? context.nodeContractsById?.get(candidate.id)?.order ?? Number.MAX_SAFE_INTEGER;
-      return candidate.id !== node.id && candidateOrder < order;
-    });
-    return MDeduplicateFields(predecessors.flatMap((candidate) => buildVisibleScopeFromSource(candidate.id, "always")));
-  };
-
-  const buildUpstreamScope = (node: MRuleFlowNode): MRuleFlowContractSchema => {
-    if (node.type === "trigger") {
-      return {
-        contractName: `${context.flowCode ?? "flow"}_trigger_input`,
-        title: "Input Scope",
-        fields: currentFlowInput.map((field) => MAnnotateField(field, {
-          sourceKind: "flow-input"
-        }))
-      };
-    }
-
-    const incoming = incomingEdges.get(node.id) ?? [];
-    const upstreamFields = incoming.length > 0
-      ? incoming.flatMap((edge) => buildVisibleScopeFromSource(edge.source, edge.edgeType))
-      : buildFallbackScope(node);
-    if (upstreamFields.length === 0) {
-      upstreamFields.push(...currentFlowInput.map((field) => MAnnotateField(field, { sourceKind: "flow-input" })));
-    }
-
-    return {
-      contractName: `${node.ruleCode ?? node.id}_input_scope`,
-      title: "Input Scope",
-      fields: MDeduplicateFields(upstreamFields)
-    };
-  };
-
-  const buildOutputContract = (
-    node: MRuleFlowNode,
-    upstreamScope: MRuleFlowContractSchema
-  ): MRuleFlowContractSchema => {
-    const nodeContract = context.nodeContractsById?.get(node.id);
-    const flowContract = node.type === "sub-flow"
-      ? context.flowContractsByCode?.get(MEnsureSubFlowConfig(node.data.subFlowConfig).targetFlowCode ?? "")
-      : undefined;
-
-    const overrideFields = node.data.contractOverride?.responseFields ?? [];
-    const rawResponseFields =
-      flowContract?.responseContract?.fields ??
-      node.data.responseContract?.fields ??
-      nodeContract?.responseDelta?.fields ??
-      [];
-    // Include node.data.outputFields as additional output declarations.
-    // Code-first rules declare their FactBag outputs here (e.g. barge.isBarge).
-    const nodeOutputFields = Array.isArray(node.data.outputFields) ? node.data.outputFields : [];
-    const declaredOutputFields: MRuleFlowContractField[] = nodeOutputFields.map(
-      (field) => ({
-        path: field.path,
-        label: field.path,
-        dataType: field.dataType ?? "string",
-        valueExpression: field.valueExpression,
-      })
-    );
-    const combinedResponse = MDeduplicateFields([...MCloneFields(rawResponseFields), ...declaredOutputFields]);
-    const baseFields =
-      overrideFields.length > 0
-        ? MMergeFields(combinedResponse, overrideFields)
-        : combinedResponse;
-
-    // For FEEL condition nodes (no ruleCode), only include fields that are
-    // explicitly authored (have valueExpression or runtimeWritten from source).
-    // Upstream-inherited fields without these markers are pass-through scope
-    // and should not appear in the condition's own output contract.
-    const effectiveBase = (node.type === "condition" && !node.ruleCode)
-      ? baseFields.filter((field) => field.runtimeWritten || field.valueExpression?.trim())
-      : baseFields;
-
-    const annotatedBase = effectiveBase.map((field) =>
-      MAnnotateField(field, {
-        sourceNodeId: node.id,
-        sourceNodeLabel: node.label,
-        sourceNodeType: node.type,
-        sourceKind: node.type === "sub-flow" ? "sub-flow-output" : "node-output",
-        runtimeWritten:
-          node.ruleCode
-            ? true
-            : node.type === "condition"
-              ? Boolean(field.runtimeWritten ?? field.valueExpression?.trim())
-              : (field.runtimeWritten ?? true)
-      })
-    );
-
-    if (node.type === "trigger") {
-      // Trigger passes through flow input as its output contract
-      const triggerOutput = currentFlowInput.map((field) => MAnnotateField(field, {
-        sourceNodeId: node.id,
-        sourceNodeLabel: node.label,
-        sourceNodeType: node.type,
-        sourceKind: "flow-input",
-        runtimeWritten: true
-      }));
-      return {
-        contractName: `${node.id}_output_contract`,
-        title: "Output Contract",
-        fields: MDeduplicateFields(triggerOutput)
-      };
-    }
-
-    if (node.type !== "condition") {
-      return {
-        contractName: `${node.ruleCode ?? node.id}_output_contract`,
-        title: "Output Contract",
-        fields: MDeduplicateFields(MApplySubFlowOutputMappings(node, annotatedBase))
-      };
-    }
-
-    const resultPayload = [
-      MAnnotateField({
-        path: "result.isPass",
-        label: "isPass",
-        dataType: "boolean",
-        required: true
-      }, {
-        sourceNodeId: node.id,
-        sourceNodeLabel: node.label,
-        sourceNodeType: node.type,
-        sourceKind: "result-payload",
-        isResultPayload: true,
-        runtimeWritten: true
-      }),
-      MAnnotateField({
-        path: "result.message",
-        label: "message",
-        dataType: "string"
-      }, {
-        sourceNodeId: node.id,
-        sourceNodeLabel: node.label,
-        sourceNodeType: node.type,
-        sourceKind: "result-payload",
-        isResultPayload: true,
-        runtimeWritten: true
-      }),
-      MAnnotateField({
-        path: "result.errorCode",
-        label: "errorCode",
-        dataType: "string"
-      }, {
-        sourceNodeId: node.id,
-        sourceNodeLabel: node.label,
-        sourceNodeType: node.type,
-        sourceKind: "result-payload",
-        isResultPayload: true,
-        runtimeWritten: true
-      })
-    ];
-
-    return {
-      contractName: `${node.ruleCode ?? node.id}_output_contract`,
-      title: "Output Contract",
-      fields: MDeduplicateFields([...resultPayload, ...annotatedBase])
-    };
-  };
-
-  const buildEffectiveInput = (
-    node: MRuleFlowNode,
-    upstreamScope: MRuleFlowContractSchema
-  ): MNodeEffectiveInput => {
-    const upstreamFields = MFlattenContractFields(upstreamScope.fields);
-    const persistedMappings = node.type === "sub-flow"
-      ? MEnsureSubFlowConfig(node.data.subFlowConfig).inputMappings
-      : node.data.inputMappings ?? [];
-
-    if (node.type === "sub-flow") {
-      const childTriggerSchema = MEnsureSubFlowConfig(node.data.subFlowConfig).childTriggerSchema;
-      const targetFields = MFlattenContractFields(childTriggerSchema?.fields ?? []);
-      return {
-        contractName: `${node.ruleCode ?? node.id}_effective_input`,
-        title: "Effective Input",
-        mode: "sub-flow",
-        fields: targetFields,
-        mappings: MBuildMappingRows(upstreamFields, targetFields, persistedMappings)
-      };
-    }
-
-    if (node.type === "condition" || node.type === "liquid") {
-      const exprObj = MEnsureExpression(node.data);
-      const exprLang = (exprObj.language ?? "").toLowerCase();
-      // Only extract expression paths for FEEL-like languages.
-      // JavaScript, Scriban, and Liquid have different scoping rules
-      // (local vars, function args, template loops) that produce false positives.
-      const refs = (exprLang === "feel" || exprLang === "")
-        ? MExtractExpressionPaths(exprObj.body, upstreamFields)
-        : [];
-      return {
-        contractName: `${node.ruleCode ?? node.id}_effective_input`,
-        title: "Effective Input",
-        mode: node.type === "liquid" ? "expression" : "auto",
-        fields: refs,
-        mappings: refs.map((field) => ({
-          id: `auto-${field.path}`,
-          sourcePath: field.path,
-          targetPath: field.path,
-          targetField: field.path,
-          sourceDataType: field.dataType,
-          targetDataType: field.dataType,
-          sourceNodeId: field.sourceNodeId,
-          sourceNodeLabel: field.sourceNodeLabel,
-          status: "mapped",
-          required: field.required
-        }))
-      };
-    }
-
-    const requestFields = MFlattenContractFields(
-      node.data.contractOverride?.requestFields ??
-      node.data.requestContract?.fields ??
-      context.nodeContractsById?.get(node.id)?.requestScope?.fields ??
-      []
-    );
-    const targetFields = node.type === "end" ? [] : requestFields;
-    return {
-      contractName: `${node.ruleCode ?? node.id}_effective_input`,
-      title: "Effective Input",
-      mode: node.type === "decision-table" ? "decision-table" : node.type === "action" ? "manual" : "auto",
-      fields: targetFields,
-      mappings: MBuildMappingRows(upstreamFields, targetFields, persistedMappings)
-    };
-  };
-
-  const buildValidationIssues = (
-    node: MRuleFlowNode,
-    upstreamScope: MRuleFlowContractSchema,
-    effectiveInput: MNodeEffectiveInput,
-    outputContract: MRuleFlowContractSchema
-  ): MContractValidationIssue[] => {
-    const upstreamFields = MFlattenContractFields(upstreamScope.fields);
-    const issues: MContractValidationIssue[] = [];
-
-    for (const mapping of effectiveInput.mappings) {
-      if (mapping.required && !mapping.sourcePath.trim()) {
-        issues.push({
-          code: "MRF001",
-          severity: "error",
-          message: `Required input '${mapping.targetField ?? mapping.targetPath}' is not mapped.`,
-          nodeId: node.id,
-          targetPath: mapping.targetField ?? mapping.targetPath
-        });
-        continue;
-      }
-
-      if (!mapping.sourcePath.trim()) {
-        continue;
-      }
-
-      const sourceField = upstreamFields.find((field) => field.path === mapping.sourcePath);
-      if (!sourceField) {
-        // Sub-flow and connector nodes resolve inputs from FactBag at runtime,
-        // which may contain keys not visible in static contract propagation.
-        // Downgrade to warning for these node types.
-        const isRuntimeResolved = node.type === "sub-flow" || node.type === "connector" || node.type === "decision-table";
-        issues.push({
-          code: "MRF002",
-          severity: isRuntimeResolved ? "warning" : "error",
-          message: isRuntimeResolved
-            ? `Source field '${mapping.sourcePath}' is not in upstream scope (may be resolved from FactBag at runtime).`
-            : `Source field '${mapping.sourcePath}' is not available in upstream scope.`,
-          nodeId: node.id,
-          sourcePath: mapping.sourcePath,
-          targetPath: mapping.targetField ?? mapping.targetPath
-        });
-        continue;
-      }
-
-      if (mapping.targetDataType && mapping.sourceDataType && mapping.targetDataType !== mapping.sourceDataType && !(mapping.transform ?? "").trim()) {
-        issues.push({
-          code: "MRF003",
-          severity: "warning",
-          message: `Mapping '${mapping.sourcePath}' -> '${mapping.targetField ?? mapping.targetPath}' has type mismatch (${mapping.sourceDataType} -> ${mapping.targetDataType}).`,
-          nodeId: node.id,
-          sourcePath: mapping.sourcePath,
-          targetPath: mapping.targetField ?? mapping.targetPath
-        });
-      }
-    }
-
-    if (node.type === "sub-flow") {
-      const childTriggerSchema = MEnsureSubFlowConfig(node.data.subFlowConfig).childTriggerSchema;
-      for (const field of MFlattenContractFields(childTriggerSchema?.fields ?? []).filter((candidate) => candidate.required)) {
-        const mapped = effectiveInput.mappings.some((mapping) => (mapping.targetField ?? mapping.targetPath) === field.path && mapping.sourcePath.trim().length > 0);
-        if (!mapped) {
-          issues.push({
-            code: "MRF004",
-            severity: "error",
-            message: `Sub-flow input '${field.path}' is required but not mapped.`,
-            nodeId: node.id,
-            fieldPath: field.path
-          });
-        }
-      }
-    }
-
-    if (node.type === "condition" || node.type === "liquid") {
-      const expressionObj = MEnsureExpression(node.data);
-      const expression = expressionObj.body;
-      const language = (expressionObj.language ?? "").toLowerCase();
-
-      // MRF005 token validation only applies to FEEL expressions.
-      // JavaScript, Scriban, Liquid, and plain-text use different token/scoping rules
-      // that are not compatible with this static upstream-scope check.
-      const isFeelLike = language === "feel" || language === "";
-
-      if (isFeelLike) {
-        // Extract loop-variable prefixes from FEEL for...in / every...satisfies / some...satisfies
-        // e.g. "for d in Details return d.ContainerNo" → "d" is a loop variable, skip "d.*" refs
-        const loopVarPrefixes = MExtractFeelLoopVariables(expression);
-
-        const refs = MExtractExpressionTokenStrings(expression);
-        for (const ref of refs) {
-          // Skip refs whose root is a loop variable (d.ContainerNo, c.vgmWeight, etc.)
-          const rootToken = ref.split(".")[0];
-          if (loopVarPrefixes.has(rootToken)) {
-            continue;
-          }
-          // Skip well-known FEEL built-in prefixes and graph internal keys
-          if (rootToken.startsWith("__graph") || M_FEEL_BUILTIN_PREFIXES.has(rootToken)) {
-            continue;
-          }
-          if (!upstreamFields.some((field) => field.path === ref || ref.startsWith(field.path + "."))) {
-            issues.push({
-              code: "MRF005",
-              severity: "error",
-              message: `Expression references '${ref}' but that field is not available in input scope.`,
-              nodeId: node.id,
-              fieldPath: ref
-            });
-          }
-        }
-      }
-    }
-
-    if (node.type === "condition" && !node.ruleCode) {
-      for (const field of MFlattenContractFields(outputContract.fields).filter(
-        (candidate) => !candidate.isResultPayload && !candidate.runtimeWritten
-      )) {
-        if (!field.valueExpression?.trim()) {
-          issues.push({
-            code: "MRF009",
-            severity: "warning",
-            message: `Condition output '${field.path}' is metadata-only until a Value Expression is configured.`,
-            nodeId: node.id,
-            fieldPath: field.path
-          });
-        }
-      }
-    }
-
-    if (node.type === "end" && outputContract.fields.length > 0) {
-      issues.push({
-        code: "MRF006",
-        severity: "warning",
-        message: "End nodes should not define additional output fields.",
-        nodeId: node.id
-      });
-    }
-
-    return issues;
-  };
-
-  const buildNodeLayer = (node: MRuleFlowNode): MNodeContractLayer => {
-    const cached = layerCache.get(node.id);
-    if (cached) {
-      return cached;
-    }
-
-    if (visiting.has(node.id)) {
-      return {
-        upstreamScope: {
-          contractName: `${node.id}_input_scope`,
-          title: "Input Scope",
-          fields: []
-        },
-        effectiveInput: {
-          contractName: `${node.id}_effective_input`,
-          title: "Effective Input",
-          fields: [],
-          mappings: []
-        },
-        outputContract: {
-          contractName: `${node.id}_output_contract`,
-          title: "Output Contract",
-          fields: []
-        },
-        validationIssues: [
-          {
-            code: "MRF007",
-            severity: "error",
-            message: "Cycle detected in rule flow graph.",
-            nodeId: node.id
-          }
-        ]
-      };
-    }
-
-    visiting.add(node.id);
-    const upstreamScope = buildUpstreamScope(node);
-    const effectiveInput = buildEffectiveInput(node, upstreamScope);
-    const outputContract = buildOutputContract(node, upstreamScope);
-    const validationIssues = buildValidationIssues(node, upstreamScope, effectiveInput, outputContract);
-    const layer: MNodeContractLayer = {
-      upstreamScope,
-      effectiveInput,
-      outputContract,
-      validationIssues
-    };
-    layerCache.set(node.id, layer);
-    visiting.delete(node.id);
-    return layer;
+  const ctx: MLayerBuildContext = {
+    graph,
+    context,
+    nodesById,
+    incomingEdges,
+    layerCache: new Map<string, MNodeContractLayer>(),
+    visiting: new Set<string>(),
+    currentFlowInput: MResolveCurrentFlowInput(graph, context)
   };
 
   for (const node of graph.nodes) {
-    buildNodeLayer(node);
+    MBuildNodeLayer(ctx, node);
   }
 
-  return layerCache;
+  return ctx.layerCache;
+}
+
+function MBuildVisibleScopeFromSource(ctx: MLayerBuildContext, sourceId: string, edgeType: string): MRuleFlowContractField[] {
+  const sourceNode = ctx.nodesById.get(sourceId);
+  if (!sourceNode) {
+    return [];
+  }
+
+  const sourceLayer = MBuildNodeLayer(ctx, sourceNode);
+  const upstream = MCloneFields(sourceLayer.upstreamScope?.fields ?? []);
+  const output = MCloneFields(sourceLayer.outputContract?.fields ?? []);
+  if (sourceNode.type !== "condition") {
+    return MDeduplicateFields([...upstream, ...MFilterExposedFields(output)]);
+  }
+
+  const filteredOutput = edgeType === "on-false"
+    ? output.filter((field) => field.isResultPayload)
+    : output;
+  return MDeduplicateFields([...upstream, ...MFilterExposedFields(filteredOutput)]);
+}
+
+function MBuildFallbackScope(ctx: MLayerBuildContext, node: MRuleFlowNode): MRuleFlowContractField[] {
+  const dependsOn = node.data.dependsOn ?? ctx.context.nodeContractsById?.get(node.id)?.dependsOn ?? [];
+  if (dependsOn.length > 0) {
+    const matchedNodes = ctx.graph.nodes.filter((candidate) => candidate.ruleCode && dependsOn.includes(candidate.ruleCode));
+    return MDeduplicateFields(matchedNodes.flatMap((candidate) => MBuildVisibleScopeFromSource(ctx, candidate.id, "always")));
+  }
+
+  const order = node.data.order ?? ctx.context.nodeContractsById?.get(node.id)?.order ?? Number.MAX_SAFE_INTEGER;
+  const predecessors = ctx.graph.nodes.filter((candidate) => {
+    const candidateOrder = candidate.data.order ?? ctx.context.nodeContractsById?.get(candidate.id)?.order ?? Number.MAX_SAFE_INTEGER;
+    return candidate.id !== node.id && candidateOrder < order;
+  });
+  return MDeduplicateFields(predecessors.flatMap((candidate) => MBuildVisibleScopeFromSource(ctx, candidate.id, "always")));
+}
+
+function MBuildUpstreamScope(ctx: MLayerBuildContext, node: MRuleFlowNode): MRuleFlowContractSchema {
+  if (node.type === "trigger") {
+    return {
+      contractName: `${ctx.context.flowCode ?? "flow"}_trigger_input`,
+      title: "Input Scope",
+      fields: ctx.currentFlowInput.map((field) => MAnnotateField(field, {
+        sourceKind: "flow-input"
+      }))
+    };
+  }
+
+  const incoming = ctx.incomingEdges.get(node.id) ?? [];
+  const upstreamFields = incoming.length > 0
+    ? incoming.flatMap((edge) => MBuildVisibleScopeFromSource(ctx, edge.source, edge.edgeType))
+    : MBuildFallbackScope(ctx, node);
+  if (upstreamFields.length === 0) {
+    upstreamFields.push(...ctx.currentFlowInput.map((field) => MAnnotateField(field, { sourceKind: "flow-input" })));
+  }
+
+  return {
+    contractName: `${node.ruleCode ?? node.id}_input_scope`,
+    title: "Input Scope",
+    fields: MDeduplicateFields(upstreamFields)
+  };
+}
+
+function MBuildOutputContract(ctx: MLayerBuildContext, 
+  node: MRuleFlowNode,
+  upstreamScope: MRuleFlowContractSchema
+): MRuleFlowContractSchema {
+  const nodeContract = ctx.context.nodeContractsById?.get(node.id);
+  const flowContract = node.type === "sub-flow"
+    ? ctx.context.flowContractsByCode?.get(MEnsureSubFlowConfig(node.data.subFlowConfig).targetFlowCode ?? "")
+    : undefined;
+
+  const overrideFields = node.data.contractOverride?.responseFields ?? [];
+  const rawResponseFields =
+    flowContract?.responseContract?.fields ??
+    node.data.responseContract?.fields ??
+    nodeContract?.responseDelta?.fields ??
+    [];
+  // Include node.data.outputFields as additional output declarations.
+  // Code-first rules declare their FactBag outputs here (e.g. barge.isBarge).
+  const nodeOutputFields = Array.isArray(node.data.outputFields) ? node.data.outputFields : [];
+  const declaredOutputFields: MRuleFlowContractField[] = nodeOutputFields.map(
+    (field) => ({
+      path: field.path,
+      label: field.path,
+      dataType: field.dataType ?? "string",
+      valueExpression: field.valueExpression,
+    })
+  );
+  const combinedResponse = MDeduplicateFields([...MCloneFields(rawResponseFields), ...declaredOutputFields]);
+  const baseFields =
+    overrideFields.length > 0
+      ? MMergeFields(combinedResponse, overrideFields)
+      : combinedResponse;
+
+  // For FEEL condition nodes (no ruleCode), only include fields that are
+  // explicitly authored (have valueExpression or runtimeWritten from source).
+  // Upstream-inherited fields without these markers are pass-through scope
+  // and should not appear in the condition's own output contract.
+  const effectiveBase = (node.type === "condition" && !node.ruleCode)
+    ? baseFields.filter((field) => field.runtimeWritten || field.valueExpression?.trim())
+    : baseFields;
+
+  const annotatedBase = effectiveBase.map((field) =>
+    MAnnotateField(field, {
+      sourceNodeId: node.id,
+      sourceNodeLabel: node.label,
+      sourceNodeType: node.type,
+      sourceKind: node.type === "sub-flow" ? "sub-flow-output" : "node-output",
+      runtimeWritten:
+        node.ruleCode
+          ? true
+          : node.type === "condition"
+            ? Boolean(field.runtimeWritten ?? field.valueExpression?.trim())
+            : (field.runtimeWritten ?? true)
+    })
+  );
+
+  if (node.type === "trigger") {
+    // Trigger passes through flow input as its output contract
+    const triggerOutput = ctx.currentFlowInput.map((field) => MAnnotateField(field, {
+      sourceNodeId: node.id,
+      sourceNodeLabel: node.label,
+      sourceNodeType: node.type,
+      sourceKind: "flow-input",
+      runtimeWritten: true
+    }));
+    return {
+      contractName: `${node.id}_output_contract`,
+      title: "Output Contract",
+      fields: MDeduplicateFields(triggerOutput)
+    };
+  }
+
+  if (node.type !== "condition") {
+    return {
+      contractName: `${node.ruleCode ?? node.id}_output_contract`,
+      title: "Output Contract",
+      fields: MDeduplicateFields(MApplySubFlowOutputMappings(node, annotatedBase))
+    };
+  }
+
+  const resultPayload = [
+    MAnnotateField({
+      path: "result.isPass",
+      label: "isPass",
+      dataType: "boolean",
+      required: true
+    }, {
+      sourceNodeId: node.id,
+      sourceNodeLabel: node.label,
+      sourceNodeType: node.type,
+      sourceKind: "result-payload",
+      isResultPayload: true,
+      runtimeWritten: true
+    }),
+    MAnnotateField({
+      path: "result.message",
+      label: "message",
+      dataType: "string"
+    }, {
+      sourceNodeId: node.id,
+      sourceNodeLabel: node.label,
+      sourceNodeType: node.type,
+      sourceKind: "result-payload",
+      isResultPayload: true,
+      runtimeWritten: true
+    }),
+    MAnnotateField({
+      path: "result.errorCode",
+      label: "errorCode",
+      dataType: "string"
+    }, {
+      sourceNodeId: node.id,
+      sourceNodeLabel: node.label,
+      sourceNodeType: node.type,
+      sourceKind: "result-payload",
+      isResultPayload: true,
+      runtimeWritten: true
+    })
+  ];
+
+  return {
+    contractName: `${node.ruleCode ?? node.id}_output_contract`,
+    title: "Output Contract",
+    fields: MDeduplicateFields([...resultPayload, ...annotatedBase])
+  };
+}
+
+function MBuildEffectiveInput(ctx: MLayerBuildContext, 
+  node: MRuleFlowNode,
+  upstreamScope: MRuleFlowContractSchema
+): MNodeEffectiveInput {
+  const upstreamFields = MFlattenContractFields(upstreamScope.fields);
+  const persistedMappings = node.type === "sub-flow"
+    ? MEnsureSubFlowConfig(node.data.subFlowConfig).inputMappings
+    : node.data.inputMappings ?? [];
+
+  if (node.type === "sub-flow") {
+    const childTriggerSchema = MEnsureSubFlowConfig(node.data.subFlowConfig).childTriggerSchema;
+    const targetFields = MFlattenContractFields(childTriggerSchema?.fields ?? []);
+    return {
+      contractName: `${node.ruleCode ?? node.id}_effective_input`,
+      title: "Effective Input",
+      mode: "sub-flow",
+      fields: targetFields,
+      mappings: MBuildMappingRows(upstreamFields, targetFields, persistedMappings)
+    };
+  }
+
+  if (node.type === "condition" || node.type === "liquid") {
+    const exprObj = MEnsureExpression(node.data);
+    const exprLang = (exprObj.language ?? "").toLowerCase();
+    // Only extract expression paths for FEEL-like languages.
+    // JavaScript, Scriban, and Liquid have different scoping rules
+    // (local vars, function args, template loops) that produce false positives.
+    const refs = (exprLang === "feel" || exprLang === "")
+      ? MExtractExpressionPaths(exprObj.body, upstreamFields)
+      : [];
+    return {
+      contractName: `${node.ruleCode ?? node.id}_effective_input`,
+      title: "Effective Input",
+      mode: node.type === "liquid" ? "expression" : "auto",
+      fields: refs,
+      mappings: refs.map((field) => ({
+        id: `auto-${field.path}`,
+        sourcePath: field.path,
+        targetPath: field.path,
+        targetField: field.path,
+        sourceDataType: field.dataType,
+        targetDataType: field.dataType,
+        sourceNodeId: field.sourceNodeId,
+        sourceNodeLabel: field.sourceNodeLabel,
+        status: "mapped",
+        required: field.required
+      }))
+    };
+  }
+
+  const requestFields = MFlattenContractFields(
+    node.data.contractOverride?.requestFields ??
+    node.data.requestContract?.fields ??
+    ctx.context.nodeContractsById?.get(node.id)?.requestScope?.fields ??
+    []
+  );
+  const targetFields = node.type === "end" ? [] : requestFields;
+  return {
+    contractName: `${node.ruleCode ?? node.id}_effective_input`,
+    title: "Effective Input",
+    mode: node.type === "decision-table" ? "decision-table" : node.type === "action" ? "manual" : "auto",
+    fields: targetFields,
+    mappings: MBuildMappingRows(upstreamFields, targetFields, persistedMappings)
+  };
+}
+
+function MBuildValidationIssues(ctx: MLayerBuildContext, 
+  node: MRuleFlowNode,
+  upstreamScope: MRuleFlowContractSchema,
+  effectiveInput: MNodeEffectiveInput,
+  outputContract: MRuleFlowContractSchema
+): MContractValidationIssue[] {
+  const upstreamFields = MFlattenContractFields(upstreamScope.fields);
+  const issues: MContractValidationIssue[] = [];
+
+  for (const mapping of effectiveInput.mappings) {
+    if (mapping.required && !mapping.sourcePath.trim()) {
+      issues.push({
+        code: "MRF001",
+        severity: "error",
+        message: `Required input '${mapping.targetField ?? mapping.targetPath}' is not mapped.`,
+        nodeId: node.id,
+        targetPath: mapping.targetField ?? mapping.targetPath
+      });
+      continue;
+    }
+
+    if (!mapping.sourcePath.trim()) {
+      continue;
+    }
+
+    const sourceField = upstreamFields.find((field) => field.path === mapping.sourcePath);
+    if (!sourceField) {
+      // Sub-flow and connector nodes resolve inputs from FactBag at runtime,
+      // which may contain keys not visible in static contract propagation.
+      // Downgrade to warning for these node types.
+      const isRuntimeResolved = node.type === "sub-flow" || node.type === "connector" || node.type === "decision-table";
+      issues.push({
+        code: "MRF002",
+        severity: isRuntimeResolved ? "warning" : "error",
+        message: isRuntimeResolved
+          ? `Source field '${mapping.sourcePath}' is not in upstream scope (may be resolved from FactBag at runtime).`
+          : `Source field '${mapping.sourcePath}' is not available in upstream scope.`,
+        nodeId: node.id,
+        sourcePath: mapping.sourcePath,
+        targetPath: mapping.targetField ?? mapping.targetPath
+      });
+      continue;
+    }
+
+    if (mapping.targetDataType && mapping.sourceDataType && mapping.targetDataType !== mapping.sourceDataType && !(mapping.transform ?? "").trim()) {
+      issues.push({
+        code: "MRF003",
+        severity: "warning",
+        message: `Mapping '${mapping.sourcePath}' -> '${mapping.targetField ?? mapping.targetPath}' has type mismatch (${mapping.sourceDataType} -> ${mapping.targetDataType}).`,
+        nodeId: node.id,
+        sourcePath: mapping.sourcePath,
+        targetPath: mapping.targetField ?? mapping.targetPath
+      });
+    }
+  }
+
+  if (node.type === "sub-flow") {
+    const childTriggerSchema = MEnsureSubFlowConfig(node.data.subFlowConfig).childTriggerSchema;
+    for (const field of MFlattenContractFields(childTriggerSchema?.fields ?? []).filter((candidate) => candidate.required)) {
+      const mapped = effectiveInput.mappings.some((mapping) => (mapping.targetField ?? mapping.targetPath) === field.path && mapping.sourcePath.trim().length > 0);
+      if (!mapped) {
+        issues.push({
+          code: "MRF004",
+          severity: "error",
+          message: `Sub-flow input '${field.path}' is required but not mapped.`,
+          nodeId: node.id,
+          fieldPath: field.path
+        });
+      }
+    }
+  }
+
+  if (node.type === "condition" || node.type === "liquid") {
+    const expressionObj = MEnsureExpression(node.data);
+    const expression = expressionObj.body;
+    const language = (expressionObj.language ?? "").toLowerCase();
+
+    // MRF005 token validation only applies to FEEL expressions.
+    // JavaScript, Scriban, Liquid, and plain-text use different token/scoping rules
+    // that are not compatible with this static upstream-scope check.
+    const isFeelLike = language === "feel" || language === "";
+
+    if (isFeelLike) {
+      // Extract loop-variable prefixes from FEEL for...in / every...satisfies / some...satisfies
+      // e.g. "for d in Details return d.ContainerNo" → "d" is a loop variable, skip "d.*" refs
+      const loopVarPrefixes = MExtractFeelLoopVariables(expression);
+
+      const refs = MExtractExpressionTokenStrings(expression);
+      for (const ref of refs) {
+        // Skip refs whose root is a loop variable (d.ContainerNo, c.vgmWeight, etc.)
+        const rootToken = ref.split(".")[0];
+        if (loopVarPrefixes.has(rootToken)) {
+          continue;
+        }
+        // Skip well-known FEEL built-in prefixes and ctx.graph internal keys
+        if (rootToken.startsWith("__graph") || M_FEEL_BUILTIN_PREFIXES.has(rootToken)) {
+          continue;
+        }
+        if (!upstreamFields.some((field) => field.path === ref || ref.startsWith(field.path + "."))) {
+          issues.push({
+            code: "MRF005",
+            severity: "error",
+            message: `Expression references '${ref}' but that field is not available in input scope.`,
+            nodeId: node.id,
+            fieldPath: ref
+          });
+        }
+      }
+    }
+  }
+
+  if (node.type === "condition" && !node.ruleCode) {
+    for (const field of MFlattenContractFields(outputContract.fields).filter(
+      (candidate) => !candidate.isResultPayload && !candidate.runtimeWritten
+    )) {
+      if (!field.valueExpression?.trim()) {
+        issues.push({
+          code: "MRF009",
+          severity: "warning",
+          message: `Condition output '${field.path}' is metadata-only until a Value Expression is configured.`,
+          nodeId: node.id,
+          fieldPath: field.path
+        });
+      }
+    }
+  }
+
+  if (node.type === "end" && outputContract.fields.length > 0) {
+    issues.push({
+      code: "MRF006",
+      severity: "warning",
+      message: "End nodes should not define additional output fields.",
+      nodeId: node.id
+    });
+  }
+
+  return issues;
+}
+
+function MBuildNodeLayer(ctx: MLayerBuildContext, node: MRuleFlowNode): MNodeContractLayer {
+  const cached = ctx.layerCache.get(node.id);
+  if (cached) {
+    return cached;
+  }
+
+  if (ctx.visiting.has(node.id)) {
+    return {
+      upstreamScope: {
+        contractName: `${node.id}_input_scope`,
+        title: "Input Scope",
+        fields: []
+      },
+      effectiveInput: {
+        contractName: `${node.id}_effective_input`,
+        title: "Effective Input",
+        fields: [],
+        mappings: []
+      },
+      outputContract: {
+        contractName: `${node.id}_output_contract`,
+        title: "Output Contract",
+        fields: []
+      },
+      validationIssues: [
+        {
+          code: "MRF007",
+          severity: "error",
+          message: "Cycle detected in rule flow ctx.graph.",
+          nodeId: node.id
+        }
+      ]
+    };
+  }
+
+  ctx.visiting.add(node.id);
+  const upstreamScope = MBuildUpstreamScope(ctx, node);
+  const effectiveInput = MBuildEffectiveInput(ctx, node, upstreamScope);
+  const outputContract = MBuildOutputContract(ctx, node, upstreamScope);
+  const validationIssues = MBuildValidationIssues(ctx, node, upstreamScope, effectiveInput, outputContract);
+  const layer: MNodeContractLayer = {
+    upstreamScope,
+    effectiveInput,
+    outputContract,
+    validationIssues
+  };
+  ctx.layerCache.set(node.id, layer);
+  ctx.visiting.delete(node.id);
+  return layer;
 }
 
 function MResolveCurrentFlowInput(
