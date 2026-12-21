@@ -49,6 +49,36 @@ function checkPorts(value: unknown, path: string, errors: string[]): void {
   });
 }
 
+/** optionsSource / secret / expression metadata shape (0.3.0). */
+function checkFieldMeta(field: Record<string, unknown>, p: string, errors: string[]): void {
+  if (field.secret !== undefined && typeof field.secret !== "boolean") {
+    errors.push(`${p}.secret must be a boolean when present`);
+  }
+  if (field.optionsSource !== undefined &&
+      (typeof field.optionsSource !== "string" || field.optionsSource.length === 0)) {
+    errors.push(`${p}.optionsSource must be a non-empty string when present`);
+  }
+  if (field.expression === undefined) return;
+  if (!isRecord(field.expression)) {
+    errors.push(`${p}.expression must be an object {format, operators?}`);
+    return;
+  }
+  const expr = field.expression;
+  if (typeof expr.format !== "string" || expr.format.length === 0) {
+    errors.push(`${p}.expression.format must be a non-empty string`);
+  }
+  if (expr.operators === undefined) return;
+  if (!Array.isArray(expr.operators)) {
+    errors.push(`${p}.expression.operators must be an array of strings`);
+    return;
+  }
+  expr.operators.forEach((op, j) => {
+    if (typeof op !== "string" || op.length === 0) {
+      errors.push(`${p}.expression.operators[${j}] must be a non-empty string`);
+    }
+  });
+}
+
 function checkConfig(value: unknown, path: string, errors: string[]): void {
   if (!Array.isArray(value)) {
     errors.push(`${path} must be an array`);
@@ -92,6 +122,7 @@ function checkConfig(value: unknown, path: string, errors: string[]): void {
         });
       }
     }
+    checkFieldMeta(field, p, errors);
     if (field.validation !== undefined) {
       if (!isRecord(field.validation)) {
         errors.push(`${p}.validation must be an object`);

@@ -15,10 +15,20 @@
  * and only emits events. Host extensions: `readonly`, `lockedTypes` +
  * `lockedMessage` (system nodes: no delete button, explanation shown, form
  * still editable), `facts` + `factFields`/`factFormats`/`extraChips`
- * (insert-at-cursor data chips), `fieldOptions` (dynamic options overriding
- * the contract), `fieldVisibility` (show/hide fields without losing input
- * focus), `infoText` (plain-text guidance under the form). Validation runs
- * on every change: errors render under fields and a `validate` event
+ * (insert-at-cursor data chips; facts may carry a `source` group label),
+ * `fieldOptions` (dynamic options overriding the contract — resolve a
+ * field's contract `optionsSource` here), `fieldVisibility` (show/hide
+ * fields without losing input focus), `infoText` (multi-line plain-text
+ * guidance under the form; long URLs wrap) + `infoActions` (host buttons
+ * under it, emitting `panel-action` {nodeId, actionId}). Contract fields
+ * marked `secret` render as a masked password input with a show/hide
+ * toggle. Fields with contract expression metadata get the
+ * data/expression picker automatically (fact chips in the contract format
+ * + operator chips), even when the host never set `factFields`; an explicit
+ * `factFields` list overrides that. Enum selects show the localized option
+ * label; the stored value stays the raw code. Validation runs
+ * on every change: errors render under fields (including precise
+ * expression errors naming the wrong fact/token) and a `validate` event
  * {nodeId, errors} fires when the error set changes. A delete button emits
  * `delete-node` {nodeId}. Contract resolution emits `contract-loaded`
  * {contract} / `contract-error` {error}.
@@ -31,8 +41,10 @@ import {
   ContractSource, HTMLElementBase, emit, esc,
   type MuContractErrorDetail, type MuContractLoadedDetail
 } from "./base.js";
+import { operatorInsert } from "./expression.js";
 import {
-  DEFAULT_FACT_FIELDS, factInsertFor, insertAtCursor,
+  DEFAULT_FACT_FIELDS, DEFAULT_FACT_FORMATS, FALLBACK_FACT_FORMAT,
+  formatFactInsert, insertAtCursor,
   type MuExtraChip, type MuFact
 } from "./facts.js";
 import {
@@ -53,34 +65,69 @@ export interface MuPropertiesChangeDetail {
 export interface MuLabelChangeDetail { nodeId: string; label: string }
 export interface MuValidateDetail { nodeId: string; errors: MuFieldError[] }
 export interface MuDeleteNodeDetail { nodeId: string }
+/** Host action button rendered under `infoText` (e.g. "Send test webhook"). */
+export interface MuPanelAction {
+  id: string;
+  label: string;
+  kind?: "primary" | "secondary";
+}
+export interface MuPanelActionDetail { nodeId: string; actionId: string }
 export type { MuExtraChip, MuFact };
 
 const CSS = `${MU_HOST_CSS}
-.head { display: flex; align-items: center; gap: 8px; font-weight: 800; margin-bottom: 4px; }
-.head .ic { color: var(--_brand-dark); line-height: 0; }
-.sub { color: var(--_muted); font-size: 13px; margin: 0 0 12px; line-height: 1.45; }
-.field { margin-bottom: 11px; }
-.field label { display: block; font-size: 13px; font-weight: 700; margin-bottom: 4px; }
+:host { min-width: 0; max-width: 100%; }
+.body { min-width: 0; max-width: 100%; }
+.head { display: flex; align-items: center; gap: 8px; font-weight: 800; margin-bottom: 4px;
+  min-width: 0; overflow-wrap: anywhere; }
+.head .ic { color: var(--_brand-dark); line-height: 0; flex: none; }
+.sub { color: var(--_muted); font-size: 13px; margin: 0 0 12px; line-height: 1.45;
+  overflow-wrap: anywhere; }
+.field { margin-bottom: 11px; min-width: 0; max-width: 100%; }
+.field label { display: block; font-size: 13px; font-weight: 700; margin-bottom: 4px;
+  overflow-wrap: anywhere; }
 .field .req { color: var(--_bad); font-weight: 800; }
-.field input, .field select, .field textarea { width: 100%; }
+.field input, .field select, .field textarea {
+  width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; }
 .field textarea { min-height: 72px; resize: vertical; }
-.field .hint { font-size: 12px; color: var(--_muted); margin-top: 3px; line-height: 1.4; }
-.field .error { font-size: 12.5px; color: var(--_bad); font-weight: 650; margin-top: 3px; }
+.field .hint { font-size: 12px; color: var(--_muted); margin-top: 3px; line-height: 1.4;
+  overflow-wrap: anywhere; }
+.field .error { font-size: 12.5px; color: var(--_bad); font-weight: 650; margin-top: 3px;
+  overflow-wrap: anywhere; }
 .field.invalid input, .field.invalid select, .field.invalid textarea {
   border-color: var(--_bad); }
 .field.check { display: flex; align-items: center; gap: 9px; }
 .field.check label { margin: 0; }
 .field.check input { width: 20px; height: 20px; }
-.chips { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin-top: 6px; }
+.chips { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin-top: 6px;
+  min-width: 0; max-width: 100%; }
 .chips .chips-label { font-size: 12px; color: var(--_muted); font-weight: 650; }
+.chips .chips-group-label { flex: 1 1 100%; font-size: 11.5px; color: var(--_muted);
+  font-weight: 800; text-transform: uppercase; letter-spacing: .04em; margin-top: 3px;
+  overflow-wrap: anywhere; }
 .chip { border: 1px solid var(--_border); background: var(--_brand-soft);
   color: var(--_brand-dark); border-radius: 999px; padding: 2px 9px;
-  font-size: 12px; font-weight: 700; }
+  font-size: 12px; font-weight: 700; max-width: 100%; overflow-wrap: anywhere;
+  white-space: normal; text-align: left; }
+.chip-operator { background: var(--_surface); font-family: ui-monospace, monospace; }
 .chip:hover { border-color: var(--_brand); }
 .locked-note, .info-text { font-size: 13px; line-height: 1.45; border-radius: 10px;
-  padding: 9px 11px; margin: 0 0 12px; white-space: pre-line; }
+  padding: 9px 11px; margin: 0 0 12px; white-space: pre-line; overflow-wrap: anywhere; }
 .locked-note { background: var(--_brand-soft); color: var(--_brand-dark); font-weight: 650; }
 .info-text { background: var(--_bg); color: var(--_muted); margin-top: 12px; }
+.secret-wrap { display: flex; gap: 6px; align-items: stretch; min-width: 0; max-width: 100%; }
+.secret-wrap input { flex: 1 1 auto; min-width: 0; }
+.secret-toggle { flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 40px; border: 1px solid var(--_border); border-radius: 9px;
+  background: var(--_surface); color: var(--_muted); line-height: 0; }
+.secret-toggle:hover { color: var(--_brand-dark); border-color: var(--_brand); }
+.info-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; min-width: 0; }
+.info-action { border-radius: 9px; padding: 8px 13px; font-weight: 700; max-width: 100%;
+  overflow-wrap: anywhere; white-space: normal; text-align: left; }
+.info-action.primary { border: 1px solid var(--_brand); background: var(--_brand);
+  color: var(--_surface); }
+.info-action.secondary { border: 1px solid var(--_border); background: var(--_surface);
+  color: var(--_brand-dark); }
+.info-action:hover { border-color: var(--_brand-dark); }
 .delete-node { display: inline-flex; align-items: center; gap: 6px; margin-top: 14px;
   border: 1px solid var(--_bad); color: var(--_bad); background: var(--_surface);
   border-radius: 9px; padding: 8px 12px; font-weight: 700; }
@@ -119,11 +166,14 @@ export class MuPropertiesPanel extends HTMLElementBase {
   private lockedMsg: string | null = null;
   private factList: MuFact[] = [];
   private factFieldKeys: string[] = [...DEFAULT_FACT_FIELDS];
+  /** True once the host set factFields: then it fully decides chip fields. */
+  private factFieldsExplicit = false;
   private factFormatMap: Record<string, string> | null = null;
   private extraChipList: MuExtraChip[] = [];
   private optionsOverride: Record<string, MuFieldOptionInput[]> | null = null;
   private visibilityOverride: Record<string, boolean> | null = null;
   private info: string | null = null;
+  private infoActionList: MuPanelAction[] = [];
   private lastValidateKey = "";
 
   get contract(): UiContract | null { return this.source.contract; }
@@ -190,9 +240,15 @@ export class MuPropertiesPanel extends HTMLElementBase {
     this.render();
   }
 
-  /** Field keys that show fact chips (text/textarea only). */
+  /**
+   * Field keys that show fact chips (text/textarea only). When the host
+   * never sets this, chips show on the default expression keys plus every
+   * field carrying contract expression metadata. Setting it (even to [])
+   * overrides that completely; setting null restores the default behavior.
+   */
   get factFields(): string[] { return [...this.factFieldKeys]; }
   set factFields(value: string[] | null | undefined) {
+    this.factFieldsExplicit = value !== null && value !== undefined;
     this.factFieldKeys = value ? [...value] : [...DEFAULT_FACT_FIELDS];
     this.render();
   }
@@ -235,10 +291,25 @@ export class MuPropertiesPanel extends HTMLElementBase {
     this.render();
   }
 
-  /** Plain-text guidance shown under the form (e.g. webhook URL help). */
+  /**
+   * Plain-text guidance shown under the form (e.g. webhook URL help).
+   * Line breaks are preserved (pre-line) and long URLs wrap instead of
+   * overflowing the panel.
+   */
   get infoText(): string | null { return this.info; }
   set infoText(value: string | null | undefined) {
     this.info = value ?? null;
+    this.render();
+  }
+
+  /**
+   * Host action buttons under `infoText`, e.g.
+   * [{id:"test-webhook", label:"Gửi thử", kind:"primary"}]. Clicking emits
+   * `panel-action` {nodeId, actionId}; the host does the work.
+   */
+  get infoActions(): MuPanelAction[] { return [...this.infoActionList]; }
+  set infoActions(value: MuPanelAction[] | null | undefined) {
+    this.infoActionList = value ? [...value] : [];
     this.render();
   }
 
@@ -287,7 +358,11 @@ export class MuPropertiesPanel extends HTMLElementBase {
   }
 
   private currentErrors(fields?: MuFormField[]): MuFieldError[] {
-    return validateFormFields(fields ?? this.visibleFields(), this.lang);
+    return validateFormFields(
+      fields ?? this.visibleFields(),
+      this.lang,
+      this.factList.map((fact) => fact.name)
+    );
   }
 
   private emitValidate(errors: MuFieldError[]): void {
@@ -324,18 +399,51 @@ export class MuPropertiesPanel extends HTMLElementBase {
   private chipsHtml(field: MuFormField): string {
     if (this.isReadonly) return "";
     if (field.type !== "text" && field.type !== "textarea") return "";
-    if (!this.factFieldKeys.includes(field.key)) return "";
-    if (!this.factList.length && !this.extraChipList.length) return "";
-    const chips = [
-      ...this.factList.map((fact) =>
-        `<button type="button" class="chip" data-chip-field="${esc(field.key)}"
-           data-chip-insert="${esc(factInsertFor(field.key, fact.name, this.factFormatMap))}"
-           title="${esc(fact.name)}">${esc(fact.label ?? fact.name)}</button>`),
-      ...this.extraChipList.map((chip) =>
-        `<button type="button" class="chip" data-chip-field="${esc(field.key)}"
-           data-chip-insert="${esc(chip.insert)}">${esc(chip.label)}</button>`)
-    ].join("");
-    return `<div class="chips"><span class="chips-label">${esc(t(this.lang, "insertFact"))}</span>${chips}</div>`;
+    const listed = this.factFieldKeys.includes(field.key);
+    // Contract expression metadata opts the field in automatically, unless
+    // the host explicitly set factFields (then that list decides alone).
+    if (this.factFieldsExplicit ? !listed : !listed && !field.expression) return "";
+    const operators = field.expression?.operators ?? [];
+    if (!this.factList.length && !this.extraChipList.length && !operators.length) return "";
+    // Insert format: host factFormats wins, then contract expression format,
+    // then the per-key default.
+    const template = this.factFormatMap?.[field.key] ??
+      field.expression?.format ??
+      DEFAULT_FACT_FORMATS[field.key] ??
+      FALLBACK_FACT_FORMAT;
+    const factChip = (fact: MuFact) =>
+      `<button type="button" class="chip" data-chip-field="${esc(field.key)}"
+         data-chip-insert="${esc(formatFactInsert(template, fact.name))}"
+         title="${esc(fact.name)}">${esc(fact.label ?? fact.name)}</button>`;
+    // Group facts by source (first-seen order); unsourced facts stay flat.
+    const groups = new Map<string, MuFact[]>();
+    for (const fact of this.factList) {
+      const source = fact.source ?? "";
+      groups.set(source, [...(groups.get(source) ?? []), fact]);
+    }
+    const grouped = [...groups.entries()].map(([source, facts]) =>
+      (source ? `<span class="chips-group-label">${esc(source)}</span>` : "") +
+      facts.map(factChip).join("")
+    ).join("");
+    const extra = this.extraChipList.map((chip) =>
+      `<button type="button" class="chip" data-chip-field="${esc(field.key)}"
+         data-chip-insert="${esc(chip.insert)}">${esc(chip.label)}</button>`
+    ).join("");
+    const operatorChips = operators.map((op) =>
+      `<button type="button" class="chip chip-operator" data-chip-field="${esc(field.key)}"
+         data-chip-insert="${esc(operatorInsert(op))}">${esc(op)}</button>`
+    ).join("");
+    return `<div class="chips"><span class="chips-label">${esc(t(this.lang, "insertFact"))}</span>` +
+      `${grouped}${extra}${operatorChips}</div>`;
+  }
+
+  private infoActionsHtml(): string {
+    if (!this.infoActionList.length) return "";
+    const buttons = this.infoActionList.map((action) =>
+      `<button type="button" class="info-action ${action.kind === "primary" ? "primary" : "secondary"}"
+         data-panel-action="${esc(action.id)}">${esc(action.label)}</button>`
+    ).join("");
+    return `<div class="info-actions">${buttons}</div>`;
   }
 
   private fieldHtml(field: MuFormField): string {
@@ -364,6 +472,14 @@ export class MuPropertiesPanel extends HTMLElementBase {
     } else if (field.type === "number") {
       control = `<input type="number" step="any" data-key="${esc(field.key)}"${disabled}
         value="${esc(value)}" placeholder="${esc(field.example ?? "")}"/>`;
+    } else if (field.secret) {
+      control = `<div class="secret-wrap">
+        <input type="password" data-key="${esc(field.key)}"${disabled}
+          value="${esc(value)}" placeholder="${esc(field.example ?? "")}"
+          autocomplete="off" spellcheck="false"/>
+        <button type="button" class="secret-toggle" data-secret-toggle="${esc(field.key)}"
+          aria-label="${esc(t(lang, "showSecret"))}" aria-pressed="false"
+          title="${esc(t(lang, "showSecret"))}">${iconSvg("eye", 17)}</button></div>`;
     } else {
       control = `<input type="text" data-key="${esc(field.key)}"${disabled}
         value="${esc(value)}" placeholder="${esc(field.example ?? "")}"/>`;
@@ -419,6 +535,7 @@ export class MuPropertiesPanel extends HTMLElementBase {
       `<input type="text" class="label-input" value="${esc(node.label ?? "")}"${disabled}/></div>` +
       formHtml +
       (this.info ? `<p class="info-text">${esc(this.info)}</p>` : "") +
+      this.infoActionsHtml() +
       (!this.isReadonly && !locked
         ? `<button type="button" class="delete-node">${iconSvg("trash", 15)}` +
           `<span>${esc(t(lang, "deleteStep"))}</span></button>`
@@ -463,6 +580,29 @@ export class MuPropertiesPanel extends HTMLElementBase {
     });
     body.querySelector<HTMLElement>(".delete-node")?.addEventListener("click", () => {
       emit<MuDeleteNodeDetail>(this, "delete-node", { nodeId: node.id });
+    });
+    body.querySelectorAll<HTMLElement>("[data-panel-action]").forEach((button) => {
+      button.addEventListener("click", () => {
+        emit<MuPanelActionDetail>(this, "panel-action", {
+          nodeId: node.id,
+          actionId: button.dataset.panelAction as string
+        });
+      });
+    });
+    body.querySelectorAll<HTMLElement>("[data-secret-toggle]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const input = body.querySelector<HTMLInputElement>(
+          `[data-key="${button.dataset.secretToggle}"]`
+        );
+        if (!input) return;
+        const reveal = input.type === "password";
+        input.type = reveal ? "text" : "password";
+        button.innerHTML = iconSvg(reveal ? "eyeOff" : "eye", 17);
+        const label = t(this.lang, reveal ? "hideSecret" : "showSecret");
+        button.setAttribute("aria-label", label);
+        button.setAttribute("title", label);
+        button.setAttribute("aria-pressed", String(reveal));
+      });
     });
     body.querySelectorAll<HTMLElement>("[data-key]").forEach((el) => {
       const field = fields.find((f) => f.key === el.dataset.key);

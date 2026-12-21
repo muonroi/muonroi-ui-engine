@@ -10,6 +10,13 @@
 export interface MuFact {
   name: string;
   label?: string;
+  /**
+   * Source group shown above the chips, e.g. "Dữ liệu đầu vào" (input data),
+   * "Từ bước trước" (from a previous step) or "HTTP". Facts sharing a
+   * source render under one group label, in first-seen order; facts without
+   * a source render ungrouped.
+   */
+  source?: string;
 }
 
 export interface MuExtraChip {

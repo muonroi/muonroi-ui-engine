@@ -58,6 +58,10 @@ export type { MuCanvasChangeReason, MuNodeState };
 const NODE_W = 190;
 const NODE_H = 84;
 
+function round2(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
 const CSS = `${MU_HOST_CSS}
 :host { height: 100%; min-height: 320px; }
 .wrap { display: flex; flex-direction: column; height: 100%; }
@@ -152,6 +156,8 @@ export class MuWorkflowCanvas extends HTMLElementBase {
   private summaryFn: ((node: MuGraphNode) => string) | null = null;
   private highlightedId: string | null = null;
   private fitOnSet = false;
+  /** Rendered node heights (offsetHeight), measured after each render. */
+  private nodeHeights = new Map<string, number>();
 
   get contract(): UiContract | null { return this.source.contract; }
   set contract(value: UiContract | null | undefined) { this.source.setContract(value); }
@@ -395,7 +401,7 @@ export class MuWorkflowCanvas extends HTMLElementBase {
     const minX = Math.min(...this.currentGraph.nodes.map((n) => n.x)) - 16;
     const minY = Math.min(...this.currentGraph.nodes.map((n) => n.y));
     const maxX = Math.max(...this.currentGraph.nodes.map((n) => n.x + NODE_W)) + 30;
-    const maxY = Math.max(...this.currentGraph.nodes.map((n) => n.y + NODE_H));
+    const maxY = Math.max(...this.currentGraph.nodes.map((n) => n.y + this.heightOf(n)));
     const bw = Math.max(1, maxX - minX);
     const bh = Math.max(1, maxY - minY);
     const w = viewport.clientWidth || 800;
@@ -466,15 +472,27 @@ export class MuWorkflowCanvas extends HTMLElementBase {
     if (label) label.textContent = `${Math.round(this.zoom * 100)}%`;
   }
 
+  /**
+   * Rendered height of a node. Ports are positioned by percentage of the
+   * real height (summary/effect lines make nodes taller than NODE_H), so
+   * anchors must use the measured height, not the NODE_H minimum.
+   */
+  private heightOf(node: MuGraphNode): number {
+    return this.nodeHeights.get(node.id) ?? NODE_H;
+  }
+
   private outAnchor(node: MuGraphNode, kind: string): [number, number] {
     const frac = kind === "true" ? 0.32 : kind === "false" ? 0.68 : 0.5;
-    return [node.x + NODE_W, node.y + NODE_H * frac];
+    return [node.x + NODE_W, round2(node.y + this.heightOf(node) * frac)];
+  }
+
+  private inAnchor(node: MuGraphNode): [number, number] {
+    return [node.x, round2(node.y + this.heightOf(node) / 2)];
   }
 
   private edgePath(from: MuGraphNode, to: MuGraphNode, kind: string): string {
     const [x1, y1] = this.outAnchor(from, kind);
-    const x2 = to.x;
-    const y2 = to.y + NODE_H / 2;
+    const [x2, y2] = this.inAnchor(to);
     const mid = Math.max(50, Math.abs(x2 - x1) / 2);
     return `M ${x1} ${y1} C ${x1 + mid} ${y1}, ${x2 - mid} ${y2}, ${x2} ${y2}`;
   }
@@ -493,8 +511,9 @@ export class MuWorkflowCanvas extends HTMLElementBase {
       const label = edge.kind === "true" ? t(lang, "trueBranch")
         : edge.kind === "false" ? t(lang, "falseBranch") : "";
       const [x1, y1] = this.outAnchor(from, edge.kind);
+      const [x2, y2] = this.inAnchor(to);
       const labelHtml = label
-        ? `<text class="edge-label" x="${(x1 + to.x) / 2}" y="${(y1 + to.y + NODE_H / 2) / 2 - 6}"
+        ? `<text class="edge-label" x="${round2((x1 + x2) / 2)}" y="${round2((y1 + y2) / 2 - 6)}"
              text-anchor="middle" fill="${color}">${esc(label)}</text>`
         : "";
       const d = this.edgePath(from, to, edge.kind);
@@ -606,6 +625,16 @@ export class MuWorkflowCanvas extends HTMLElementBase {
     const nodesEl = this.root.querySelector<HTMLElement>(".nodes");
     if (!nodesEl) return;
     nodesEl.innerHTML = this.currentGraph.nodes.map((n) => this.nodeHtml(n)).join("");
+    // Measure real rendered heights before drawing edges: branch ports sit
+    // at 32%/68% of the actual height, which grows with summary/effect
+    // lines. offsetHeight is layout height in world units (the zoom
+    // transform on .world does not affect it); 0 means not laid out yet.
+    const measured = new Map<string, number>();
+    nodesEl.querySelectorAll<HTMLElement>(".node").forEach((el) => {
+      const id = el.dataset.node;
+      if (id && el.offsetHeight > 0) measured.set(id, el.offsetHeight);
+    });
+    if (measured.size) this.nodeHeights = measured;
     this.renderEdges();
     this.applyTransform();
     nodesEl.querySelectorAll<HTMLElement>(".node").forEach((el) => this.wireNode(el));
@@ -793,9 +822,8 @@ export class MuWorkflowCanvas extends HTMLElementBase {
       const to = this.currentGraph.nodes.find((n) => n.id === toId);
       const point = this.worldPoint(ev);
       if (!to || !point) return;
-      this.renderEdges({
-        x1: point.x, y1: point.y, x2: to.x, y2: to.y + NODE_H / 2, kind: "dependsOn"
-      });
+      const [x2, y2] = this.inAnchor(to);
+      this.renderEdges({ x1: point.x, y1: point.y, x2, y2, kind: "dependsOn" });
     };
     const up = (ev: PointerEvent) => {
       document.removeEventListener("pointermove", move);

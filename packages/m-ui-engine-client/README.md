@@ -48,6 +48,20 @@ console.log(contract.nodes.length, result);
   Server `{ error }` / `{ error: { code, message, guidance } }` bodies are
   mapped; 401/403 guidance distinguishes `apiKey` vs `agentApiKey` vs
   activation token.
+- **Admin write API (0.4.0):** `admin.createTenant(body)` →
+  `{tenant, adminUser, temporaryPassword?}`, `admin.updateTenant(id, body)`
+  (PATCH), `admin.suspendTenant(id)` / `admin.activateTenant(id)`,
+  `admin.createUser(body)` → `{user, temporaryPassword?}`,
+  `admin.updateUser(id, {role?, permissions?})` (PATCH; `permissions: null`
+  resets to role defaults), `admin.suspendUser(id)` /
+  `admin.activateUser(id)`, `admin.resetUserPassword(id, body?)`, and
+  `admin.audit(params?)` → `AuditEntry[]`. `AdminTenant`/`AdminUser` add
+  `isActive` (and `permissions` on users). All carry the session Bearer and
+  need the matching admin permission (403 otherwise).
+- **Dynamic UI options (0.4.0):** `client.uiOptions(tenantId?)` →
+  `UiOptions {decisionTables: [{value, label, inputs, outputs}],
+  pdfTemplates: [{value, label, documentType}], editions, permissions:
+  [{key, labelVi}]}` — resolve contract `optionsSource` fields from this.
 - **Methods:** `contract()` (ETag-cached via `loadContract`),
   `licenseStatus()`, `activationStatus()`, `activationToken(force?)`,
   `workflows.{list,get,create,save,publish,duplicate,rename,delete}`,
@@ -55,8 +69,9 @@ console.log(contract.nodes.length, result);
   `agent.{manifest,validate,create,simulate,run,runDetail}`,
   `pdfTemplates.{list,get,save,preview}` + `pdfPreview()` → `Blob`,
   `decisionTables.{list,get,save,execute}`, `feelEvaluate()`,
-  `auth.{register,login,logout,me,token,setToken}`, and the generic
-  `request()` escape hatch.
+  `auth.{register,login,logout,me,token,setToken}`,
+  `admin.{tenants,users,dashboard,…}` (above), `uiOptions()`, and the
+  generic `request()` escape hatch.
 
 ## Framework-agnostic core
 

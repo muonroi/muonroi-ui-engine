@@ -5,8 +5,16 @@ import { createMuonroiTransport, newCorrelationId } from "./client-transport.js"
 import type {
   ActivationStatus,
   ActivationTokenResult,
+  AdminTenant,
+  AdminUser,
+  AuditEntry,
+  AuditQuery,
   AuthSession,
   AuthUser,
+  CreateTenantRequest,
+  CreateTenantResult,
+  CreateUserRequest,
+  CreateUserResult,
   DashboardStats,
   AgentWorkflowPayload,
   DecisionTablePayload,
@@ -21,10 +29,14 @@ import type {
   MuonroiRequestOptions,
   PdfTemplatePayload,
   RegisterPayload,
+  ResetUserPasswordRequest,
+  ResetUserPasswordResult,
   RunManualPayload,
   RunSummary,
   SimulatePayload,
-  TenantSummary,
+  UiOptions,
+  UpdateTenantRequest,
+  UpdateUserRequest,
   WorkflowPayload,
   WorkflowSummary
 } from "./types.js";
@@ -61,14 +73,36 @@ export interface MuonroiClient {
     /** Restore/clear a session token without calling the backend. */
     setToken(token: string | undefined): void;
   };
+  /**
+   * Dynamic options behind contract `optionsSource` fields
+   * (decisionTables/pdfTemplates) plus edition/permission catalogs.
+   * GET /api/ui/options (host admin may scope with tenantId).
+   */
+  uiOptions(tenantId?: string): Promise<UiOptions>;
   /** SaaS-shell admin API (login required; 403 without the permission). */
   admin: {
     /** Host admin only: all tenants with edition/subscription. */
-    tenants(): Promise<TenantSummary[]>;
+    tenants(): Promise<AdminTenant[]>;
     /** Tenant admin: users of own tenant (host may pass tenantId). */
-    users(tenantId?: string): Promise<AuthUser[]>;
+    users(tenantId?: string): Promise<AdminUser[]>;
     /** Tenant-scoped dashboard counts + license tier. */
     dashboard(): Promise<DashboardStats>;
+    /** Host admin: create a tenant + its first admin user. */
+    createTenant(body: CreateTenantRequest): Promise<CreateTenantResult>;
+    updateTenant(tenantId: string, body: UpdateTenantRequest): Promise<AdminTenant>;
+    suspendTenant(tenantId: string): Promise<AdminTenant>;
+    activateTenant(tenantId: string): Promise<AdminTenant>;
+    createUser(body: CreateUserRequest): Promise<CreateUserResult>;
+    updateUser(id: string | number, body: UpdateUserRequest): Promise<AdminUser>;
+    suspendUser(id: string | number): Promise<AdminUser>;
+    activateUser(id: string | number): Promise<AdminUser>;
+    /** Reset a user's password; generated one is returned once. */
+    resetUserPassword(
+      id: string | number,
+      body?: ResetUserPasswordRequest
+    ): Promise<ResetUserPasswordResult>;
+    /** Audit trail (host: all tenants; tenant admin: own tenant). */
+    audit(params?: AuditQuery): Promise<AuditEntry[]>;
   };
   workflows: {
     list(): Promise<WorkflowSummary[]>;
@@ -212,11 +246,64 @@ export function createMuonroiClient(options: MuonroiClientOptions): MuonroiClien
       setToken: (token) => { authToken = token; }
     },
 
+    uiOptions: (tenantId) =>
+      request({ path: "/api/ui/options", query: { tenantId }, auth: "user" }),
+
     admin: {
       tenants: () => request({ path: "/api/admin/tenants", auth: "user" }),
       users: (tenantId) =>
         request({ path: "/api/admin/users", query: { tenantId }, auth: "user" }),
-      dashboard: () => request({ path: "/api/admin/dashboard", auth: "user" })
+      dashboard: () => request({ path: "/api/admin/dashboard", auth: "user" }),
+      createTenant: (body) =>
+        request({ method: "POST", path: "/api/admin/tenants", body, auth: "user" }),
+      updateTenant: (tenantId, body) =>
+        request({
+          method: "PATCH",
+          path: `/api/admin/tenants/${enc(tenantId)}`,
+          body,
+          auth: "user"
+        }),
+      suspendTenant: (tenantId) =>
+        request({
+          method: "POST",
+          path: `/api/admin/tenants/${enc(tenantId)}/suspend`,
+          body: {},
+          auth: "user"
+        }),
+      activateTenant: (tenantId) =>
+        request({
+          method: "POST",
+          path: `/api/admin/tenants/${enc(tenantId)}/activate`,
+          body: {},
+          auth: "user"
+        }),
+      createUser: (body) =>
+        request({ method: "POST", path: "/api/admin/users", body, auth: "user" }),
+      updateUser: (id, body) =>
+        request({ method: "PATCH", path: `/api/admin/users/${enc(id)}`, body, auth: "user" }),
+      suspendUser: (id) =>
+        request({
+          method: "POST",
+          path: `/api/admin/users/${enc(id)}/suspend`,
+          body: {},
+          auth: "user"
+        }),
+      activateUser: (id) =>
+        request({
+          method: "POST",
+          path: `/api/admin/users/${enc(id)}/activate`,
+          body: {},
+          auth: "user"
+        }),
+      resetUserPassword: (id, body = {}) =>
+        request({
+          method: "POST",
+          path: `/api/admin/users/${enc(id)}/reset-password`,
+          body,
+          auth: "user"
+        }),
+      audit: (params) =>
+        request({ path: "/api/admin/audit", query: params, auth: "user" })
     },
 
     workflows: {

@@ -3,6 +3,9 @@
     "@muonroi/ui-engine-client": "workspace:^",
     "@muonroi/ui-engine-contract": "workspace:^"
   },
+  "devDependencies": {
+    "jsdom": "^29.0.0"
+  },
   "description": "Muonroi OSS Web Components: workflow canvas, node palette, properties panel and SaaS app shell \u2014 framework-free, contract-driven (OSS)",
   "exports": {
     ".": {
@@ -33,5 +36,5 @@
   "sideEffects": false,
   "type": "module",
   "types": "dist/index.d.ts",
-  "version": "0.4.2"
+  "version": "0.5.0"
 }

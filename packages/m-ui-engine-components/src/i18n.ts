@@ -68,6 +68,8 @@ const STRINGS = {
     en: "This step needs no further configuration."
   },
   insertFact: { vi: "Chèn dữ liệu:", en: "Insert data:" },
+  showSecret: { vi: "Hiện giá trị", en: "Show value" },
+  hideSecret: { vi: "Ẩn giá trị", en: "Hide value" },
   deleteEdge: { vi: "Xoá đường nối", en: "Delete connection" },
   emptySingleTrigger: {
     vi: "Kéo bước tiếp theo từ danh sách bên trái vào đây, hoặc bấm vào một bước để thêm.",

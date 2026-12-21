@@ -246,3 +246,142 @@ export interface LoginPayload {
   email: string;
   password: string;
 }
+
+/* Admin write API (0.4.0) + dynamic UI options. Permissive like the rest:
+ * known fields typed, everything else passed through. */
+
+export interface AdminTenant extends TenantSummary {
+  isActive?: boolean;
+}
+
+export interface AdminUser extends AuthUser {
+  isActive?: boolean;
+  permissions?: string[];
+}
+
+export interface CreateTenantRequest {
+  tenantId: string;
+  shopName: string;
+  edition?: string;
+  adminEmail: string;
+  adminDisplayName?: string;
+  /** Omit to have the backend generate one (returned once, see below). */
+  adminPassword?: string;
+  [key: string]: unknown;
+}
+
+export interface CreateTenantResult {
+  tenant: AdminTenant;
+  adminUser: AdminUser;
+  /** Present only when the backend generated the admin password. */
+  temporaryPassword?: string;
+  [key: string]: unknown;
+}
+
+export interface UpdateTenantRequest {
+  shopName?: string;
+  edition?: string;
+  subscriptionStatus?: string;
+  [key: string]: unknown;
+}
+
+export interface CreateUserRequest {
+  email: string;
+  displayName?: string;
+  role?: string;
+  tenantId?: string;
+  /** Omit to have the backend generate one (returned once, see below). */
+  password?: string;
+  [key: string]: unknown;
+}
+
+export interface CreateUserResult {
+  user: AdminUser;
+  /** Present only when the backend generated the password. */
+  temporaryPassword?: string;
+  [key: string]: unknown;
+}
+
+export interface UpdateUserRequest {
+  role?: string;
+  /** Feature permissions; `null` resets to the role defaults. */
+  permissions?: string[] | null;
+  [key: string]: unknown;
+}
+
+export interface ResetUserPasswordRequest {
+  /** Omit to have the backend generate one (returned once). */
+  password?: string;
+  [key: string]: unknown;
+}
+
+export interface ResetUserPasswordResult {
+  user?: AdminUser;
+  temporaryPassword?: string;
+  [key: string]: unknown;
+}
+
+export interface AuditEntry {
+  id: string | number;
+  actorEmail?: string;
+  action: string;
+  targetType?: string;
+  targetId?: string;
+  tenantId?: string;
+  details?: string | Record<string, unknown> | null;
+  createdAt: string;
+  [key: string]: unknown;
+}
+
+export interface AuditQuery {
+  tenantId?: string;
+  actorEmail?: string;
+  action?: string;
+  targetType?: string;
+  from?: string;
+  to?: string;
+  take?: number;
+  skip?: number;
+  [key: string]: string | number | boolean | undefined | null;
+}
+
+/** One dynamic option list entry for a contract `optionsSource` field. */
+export interface UiOptionField {
+  name: string;
+  label: string;
+  [key: string]: unknown;
+}
+
+export interface UiOptionDecisionTable {
+  value: string;
+  label: string;
+  inputs: UiOptionField[];
+  outputs: UiOptionField[];
+  [key: string]: unknown;
+}
+
+export interface UiOptionPdfTemplate {
+  value: string;
+  label: string;
+  documentType?: string;
+  [key: string]: unknown;
+}
+
+export interface UiOptionPermission {
+  key: string;
+  labelVi: string;
+  [key: string]: unknown;
+}
+
+/**
+ * GET /api/ui/options: the current dynamic options behind contract
+ * `optionsSource` fields (decision tables, PDF templates) plus edition and
+ * permission catalogs for admin screens.
+ */
+export interface UiOptions {
+  decisionTables: UiOptionDecisionTable[];
+  pdfTemplates: UiOptionPdfTemplate[];
+  editions: string[];
+  permissions: UiOptionPermission[];
+  [key: string]: unknown;
+}

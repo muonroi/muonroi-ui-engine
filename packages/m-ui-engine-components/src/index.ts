@@ -16,6 +16,7 @@ export * from "./tokens.js";
 export * from "./graph.js";
 export * from "./form-schema.js";
 export * from "./facts.js";
+export * from "./expression.js";
 export type { MuContractErrorDetail, MuContractLoadedDetail } from "./base.js";
 export * from "./palette.js";
 export * from "./mu-workflow-canvas.js";

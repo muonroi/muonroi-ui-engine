@@ -31,12 +31,53 @@ export interface UiConfigFieldValidation {
   message?: LocalizedText;
 }
 
+/**
+ * Expression metadata for a config field whose value references workflow
+ * data ("facts"). Renderers use it to offer a data/expression picker
+ * (fact chips + operator chips) and to validate the expression in place,
+ * without hard-coding which keys are expressions.
+ */
+export interface UiExpressionMeta {
+  /**
+   * Insert template; the standalone word `fact` is the placeholder for the
+   * fact name, e.g. "{{fact}}" (templated text), "{fact}" (braced
+   * expression) or "fact" (bare formula / bare fact name).
+   */
+  format: string;
+  /**
+   * Operator tokens offered as insert chips, e.g. ["+", "*", ">=", "and"].
+   * Renderers insert them with surrounding spaces where that reads well
+   * (" + "), except brackets/commas.
+   */
+  operators?: string[];
+}
+
 export interface UiConfigField {
   key: string;
   type: UiConfigFieldType;
   required: boolean;
   default?: unknown;
+  /**
+   * Static options. Prefer labeled options ({value, label:{vi,en}}) for
+   * enums so renderers show a friendly label instead of the raw code
+   * (e.g. value "gte", label "Lớn hơn hoặc bằng"); the stored value stays
+   * the code. Plain strings remain accepted for simple/legacy fields.
+   */
   options?: Array<string | UiConfigFieldOption>;
+  /**
+   * Named dynamic option source the host resolves from the backend at
+   * runtime, e.g. "decisionTables" or "pdfTemplates" (see the client's
+   * `uiOptions()`). When set, static `options` may be omitted; the host
+   * supplies the current list (value + label) for this field.
+   */
+  optionsSource?: string;
+  /** Present when the value is an expression referencing facts. */
+  expression?: UiExpressionMeta;
+  /**
+   * Sensitive value (API key, webhook secret, token): renderers mask it
+   * (password input with a show/hide toggle). The stored value is unchanged.
+   */
+  secret?: boolean;
   validation?: UiConfigFieldValidation;
   label: LocalizedText;
   description: LocalizedText;

@@ -4,7 +4,8 @@
  * that wants to render its own form). Adding a field on the backend makes it
  * appear here automatically — no frontend release needed.
  */
-import type { UiConfigField, UiNodeDef } from "@muonroi/ui-engine-contract";
+import type { UiConfigField, UiExpressionMeta, UiNodeDef } from "@muonroi/ui-engine-contract";
+import { validateExpression } from "./expression.js";
 import { localized, type MuLang } from "./i18n.js";
 
 export type MuFieldType = "text" | "number" | "select" | "boolean" | "textarea";
@@ -24,6 +25,12 @@ export interface MuFormField {
   value: unknown;
   example?: unknown;
   validation?: UiConfigField["validation"];
+  /** Dynamic option source name from the contract, e.g. "decisionTables". */
+  optionsSource?: string;
+  /** Expression metadata from the contract (fact/operator picker + checks). */
+  expression?: UiExpressionMeta;
+  /** Mask the value (password input + show/hide toggle). */
+  secret?: boolean;
 }
 
 /** Keys that read better as a multi-line textarea even when typed string. */
@@ -34,11 +41,14 @@ const TEXTAREA_KEYS = new Set([
 export function fieldTypeFor(field: UiConfigField): MuFieldType {
   if (field.type === "boolean") return "boolean";
   if (field.type === "number") return "number";
+  if (field.secret) return "text"; // masked password input, never a select
   if (field.type === "select") return "select";
   if (field.type === "text") return "textarea";
-  // type "string": a select when the contract lists options, textarea for
-  // long-form keys, plain text otherwise.
+  // type "string": a select when the contract lists options (or names a
+  // dynamic optionsSource the host resolves), textarea for long-form keys,
+  // plain text otherwise.
   if (field.options && field.options.length > 0) return "select";
+  if (field.optionsSource) return "select";
   if (TEXTAREA_KEYS.has(field.key)) return "textarea";
   return "text";
 }
@@ -66,7 +76,10 @@ export function buildFormFields(
     options: normalizeOptions(field, lang),
     value: config && field.key in config ? config[field.key] : field.default,
     example: field.example,
-    validation: field.validation
+    validation: field.validation,
+    optionsSource: field.optionsSource,
+    expression: field.expression,
+    secret: field.secret
   }));
 }
 
@@ -110,8 +123,17 @@ function rangeErrors(field: MuFormField, lang: MuLang): MuFieldError[] {
   return errors;
 }
 
-/** Required/min/max/pattern validation from the contract field metadata. */
-export function validateFormFields(fields: MuFormField[], lang: MuLang = "vi"): MuFieldError[] {
+/**
+ * Required/min/max/pattern validation from the contract field metadata,
+ * plus in-place expression checks for fields with expression metadata.
+ * `factNames` (the host's known facts) enables unknown-fact errors; omit it
+ * to check expression syntax only.
+ */
+export function validateFormFields(
+  fields: MuFormField[],
+  lang: MuLang = "vi",
+  factNames: string[] = []
+): MuFieldError[] {
   const errors: MuFieldError[] = [];
   for (const field of fields) {
     const value = field.value;
@@ -123,7 +145,12 @@ export function validateFormFields(fields: MuFormField[], lang: MuLang = "vi"): 
       });
       continue;
     }
-    if (!empty) errors.push(...rangeErrors(field, lang));
+    if (!empty) {
+      errors.push(...rangeErrors(field, lang));
+      for (const message of validateExpression(value, field.expression, factNames, lang)) {
+        errors.push({ key: field.key, message });
+      }
+    }
   }
   return errors;
 }

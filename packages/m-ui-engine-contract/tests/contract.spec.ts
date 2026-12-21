@@ -131,6 +131,113 @@ describe("validateContract", () => {
   });
 });
 
+describe("field metadata: optionsSource / expression / labeled options (0.3.0)", () => {
+  function withFieldMeta(): UiContract {
+    const contract = validContract();
+    contract.nodes[0]!.config[0]!.expression = {
+      format: "fact",
+      operators: ["+", "*", ">="]
+    };
+    contract.nodes[0]!.config.push(
+      {
+        key: "tableId",
+        type: "select",
+        required: true,
+        optionsSource: "decisionTables",
+        label: { vi: "Bảng quyết định", en: "Decision table" },
+        description: { vi: "", en: "" }
+      },
+      {
+        key: "operator",
+        type: "select",
+        required: true,
+        default: "gte",
+        options: [
+          { value: "gte", label: { vi: "Lớn hơn hoặc bằng", en: "Greater than or equal" } },
+          { value: "eq", label: { vi: "Bằng", en: "Equal" } },
+          "legacy-raw"
+        ],
+        label: { vi: "So sánh", en: "Operator" },
+        description: { vi: "", en: "" }
+      }
+    );
+    return contract;
+  }
+
+  it("accepts and preserves optionsSource, expression and labeled options", () => {
+    const contract = withFieldMeta();
+    expect(validateContract(contract)).toEqual({ valid: true, errors: [] });
+    // assert/load return the payload untouched: nothing is stripped.
+    const asserted = assertContract(JSON.parse(JSON.stringify(contract)) as unknown);
+    const fields = asserted.nodes[0]!.config;
+    expect(fields[0]!.expression).toEqual({ format: "fact", operators: ["+", "*", ">="] });
+    expect(fields[1]!.optionsSource).toBe("decisionTables");
+    expect(fields[2]!.options?.[0]).toEqual({
+      value: "gte",
+      label: { vi: "Lớn hơn hoặc bằng", en: "Greater than or equal" }
+    });
+  });
+
+  it("loadContract keeps the new field metadata", async () => {
+    clearContractCache();
+    const fetchImpl: ContractFetchImpl = async () =>
+      stubResponse(200, withFieldMeta(), { ETag: '"meta"' });
+    const { contract } = await loadContract("https://demo.test/meta", { fetchImpl });
+    expect(contract.nodes[0]!.config[0]!.expression?.format).toBe("fact");
+    expect(contract.nodes[0]!.config[1]!.optionsSource).toBe("decisionTables");
+  });
+
+  it("rejects malformed optionsSource / expression with paths", () => {
+    const bad = withFieldMeta() as unknown as {
+      nodes: Array<{ config: Array<Record<string, unknown>> }>;
+    };
+    bad.nodes[0]!.config[0]!.expression = { format: "", operators: ["+", 42] };
+    bad.nodes[0]!.config[1]!.optionsSource = 7;
+    const result = validateContract(bad);
+    expect(result.valid).toBe(false);
+    expect(result.errors.some((e) => e.includes("config[0].expression.format"))).toBe(true);
+    expect(result.errors.some((e) => e.includes("config[0].expression.operators[1]"))).toBe(true);
+    expect(result.errors.some((e) => e.includes("config[1].optionsSource"))).toBe(true);
+
+    const bad2 = withFieldMeta() as unknown as {
+      nodes: Array<{ config: Array<Record<string, unknown>> }>;
+    };
+    bad2.nodes[0]!.config[0]!.expression = "fact";
+    expect(validateContract(bad2).errors.some((e) => e.includes(".expression must be an object")))
+      .toBe(true);
+  });
+
+  it("accepts and preserves secret fields, rejects non-boolean secret", () => {
+    const contract = withFieldMeta();
+    contract.nodes[0]!.config.push({
+      key: "webhookSecret",
+      type: "string",
+      required: false,
+      secret: true,
+      label: { vi: "Khoá bí mật", en: "Secret" },
+      description: { vi: "", en: "" }
+    });
+    expect(validateContract(contract)).toEqual({ valid: true, errors: [] });
+    const asserted = assertContract(JSON.parse(JSON.stringify(contract)) as unknown);
+    expect(asserted.nodes[0]!.config.at(-1)!.secret).toBe(true);
+    expect(JSON.stringify(uiContractJsonSchema)).toContain('"secret"');
+
+    const bad = contract as unknown as {
+      nodes: Array<{ config: Array<Record<string, unknown>> }>;
+    };
+    bad.nodes[0]!.config.at(-1)!.secret = "yes";
+    expect(validateContract(bad).errors.some((e) => e.includes(".secret must be a boolean")))
+      .toBe(true);
+  });
+
+  it("JSON schema describes optionsSource and expression", () => {
+    const schema = JSON.stringify(uiContractJsonSchema);
+    expect(schema).toContain('"optionsSource"');
+    expect(schema).toContain('"expression"');
+    expect(schema).toContain('"operators"');
+  });
+});
+
 describe("helpers", () => {
   it("nodeByType and paletteGroups preserve order", () => {
     const contract = validContract();

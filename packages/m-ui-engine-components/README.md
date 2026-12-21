@@ -31,9 +31,9 @@ with **no frontend release**.
 
   <script type="importmap">
   {"imports": {
-    "@muonroi/ui-engine-contract": "https://cdn.jsdelivr.net/npm/@muonroi/ui-engine-contract@0.2.0/dist/index.js",
-    "@muonroi/ui-engine-client": "https://cdn.jsdelivr.net/npm/@muonroi/ui-engine-client@0.3.1/dist/index.js",
-    "@muonroi/ui-engine-components": "https://cdn.jsdelivr.net/npm/@muonroi/ui-engine-components@0.4.0/dist/index.js"
+    "@muonroi/ui-engine-contract": "https://cdn.jsdelivr.net/npm/@muonroi/ui-engine-contract@0.3.0/dist/index.js",
+    "@muonroi/ui-engine-client": "https://cdn.jsdelivr.net/npm/@muonroi/ui-engine-client@0.4.0/dist/index.js",
+    "@muonroi/ui-engine-components": "https://cdn.jsdelivr.net/npm/@muonroi/ui-engine-components@0.5.0/dist/index.js"
   }}
   </script>
   <script type="module">
@@ -122,33 +122,63 @@ Attributes: `contract-url`, `lang`, `readonly`.
 Properties: `contract`, `node`, `nodeDef` (optional explicit definition),
 `readonly` (inputs disabled, still shown), `lockedTypes` + `lockedMessage`
 (system nodes: explanation text, no delete button, form still editable),
-`facts` (`[{name, label?}]`), `factFields` (field keys that get insert
-chips; defaults to common expression keys), `factFormats` (insert template
-per key — the standalone word `fact` is the placeholder: `"{{fact}}"`,
-`"{fact}"`, `"fact"`; defaults `"{{fact}}"`, bare name for the `field` key),
-`extraChips` (`[{label, insert}]`, e.g. `env:API_KEY`), `fieldOptions`
-(`{key: [string | {value,label}]}` dynamic options overriding the contract;
-a text field with host options renders as a select), `fieldVisibility`
-(`{key: boolean}` show/hide fields — unchanged maps don't re-render and
-focus/caret are preserved across re-renders), `infoText` (plain-text
-guidance under the form).
+`facts` (`[{name, label?, source?}]` — `source` groups chips under a label
+such as "Dữ liệu đầu vào" / "Từ bước trước" / "HTTP"), `factFields` (field
+keys that get insert chips; defaults to common expression keys plus every
+field with contract expression metadata — setting it, even to `[]`,
+overrides that completely, `null` restores the default), `factFormats`
+(insert template per key — the standalone word `fact` is the placeholder:
+`"{{fact}}"`, `"{fact}"`, `"fact"`; defaults `"{{fact}}"`, bare name for
+the `field` key; contract `expression.format` is used when the host does
+not override), `extraChips` (`[{label, insert}]`, e.g. `env:API_KEY`),
+`fieldOptions` (`{key: [string | {value,label}]}` dynamic options
+overriding the contract — resolve a field's contract `optionsSource` such
+as `"decisionTables"`/`"pdfTemplates"` here, e.g. from
+`client.uiOptions()`; a text field with host options renders as a select),
+`fieldVisibility` (`{key: boolean}` show/hide fields — unchanged maps
+don't re-render and focus/caret are preserved across re-renders),
+`infoText` (multi-line plain-text guidance under the form; line breaks are
+preserved and long URLs wrap instead of overflowing), `infoActions`
+(`[{id, label, kind?: "primary"|"secondary"}]` host buttons under
+`infoText`).
 Form generated from the node's contract config schema: text / number /
-select (string fields with options) / boolean / textarea, with a step-name
-input on top, required markers, validation errors under fields, and fact
-chips that insert at the cursor. The panel never mutates the host's node
+select (string fields with options or an `optionsSource`) / boolean /
+textarea, with a step-name input on top, required markers, validation
+errors under fields, and fact chips that insert at the cursor. Enum
+selects show the localized option label (`{value: "gte", label: {vi: "Lớn
+hơn hoặc bằng", en: "Greater than or equal"}}`); the stored value stays
+the raw code, and plain-string options still render. Fields the contract
+marks `secret: true` render as a masked password input with an SVG
+show/hide toggle (the value still emits as plain text). Fields with
+contract `expression: {format, operators}` get the data/expression picker
+automatically: grouped fact chips inserting in the contract format, plus
+operator chips (`+` inserts `" + "`). Expression validation is precise:
+unbalanced `{{ }}`/`( )` report the position, and an unknown fact or
+identifier is named in the error under that field (unknown-fact checks run
+when the host supplied `facts`). The panel never mutates the host's node
 object — it keeps an internal copy and only emits events.
 Events: `change` `{nodeId, config, key, value}` (values coerced to backend
 types), `label-change` `{nodeId, label}`, `validate` `{nodeId, errors}`
 (fires when the error set changes; `validate()` forces it), `delete-node`
-`{nodeId}`, `contract-loaded` `{contract}`, `contract-error` `{error}`.
+`{nodeId}`, `panel-action` `{nodeId, actionId}` (an `infoActions` button
+was clicked; the host does the work), `contract-loaded` `{contract}`,
+`contract-error` `{error}`.
 
 ```js
-panel.facts = [{ name: "total", label: "Tổng tiền" }, { name: "tier" }];
+panel.facts = [
+  { name: "total", label: "Tổng tiền", source: "Dữ liệu đầu vào" },
+  { name: "httpStatus", label: "Mã HTTP", source: "HTTP" }
+];
 panel.factFormats = { formula: "{fact}" };        // url/body/… stay "{{fact}}"
 panel.extraChips = [{ label: "env:API_KEY", insert: "env:API_KEY" }];
-panel.fieldOptions = { templateId: templates.map(t => ({ value: t.id, label: t.name })) };
+const options = await client.uiOptions();
+panel.fieldOptions = {
+  tableId: options.decisionTables.map(t => ({ value: t.value, label: t.label }))
+};
 panel.fieldVisibility = { secret: authType === "hmac" };
-panel.infoText = "Webhook URL: https://demo.muonroi.com/hooks/…";
+panel.infoText = "Webhook URL:\nhttps://demo.muonroi.com/hooks/…\nVí dụ: {\"total\": 250}";
+panel.infoActions = [{ id: "test-webhook", label: "Gửi thử", kind: "primary" }];
+panel.addEventListener("panel-action", e => sendTestWebhook(e.detail.actionId));
 ```
 
 ### `<mu-app-shell>`
@@ -199,7 +229,9 @@ Full token list: `--mu-brand`, `--mu-brand-dark`, `--mu-brand-soft`,
 `duplicateNode`, `removeNode`, `removeEdge`, `moveNode`, `updateNodeConfig`,
 `updateNodeLabel`, `defaultConfigFor`, `isBranchDef`, `isLockedType`,
 `isEmptyishGraph`, `nodeSummaryText`, `nodeRuleCode`, `buildFormFields`,
-`applyFieldOverrides`, `coerceFieldValue`, `validateFormFields`,
+`applyFieldOverrides`, `coerceFieldValue`, `validateFormFields` (pass fact
+names as the third argument for unknown-fact expression errors),
+`validateExpression(value, meta, factNames, lang)`, `operatorInsert`,
 `filterPaletteGroups`, `isTypeVisible`, `foldSearchText`, `factInsertFor`,
 `formatFactInsert`, `insertAtCursor`, `DEFAULT_FACT_FIELDS`,
 `DEFAULT_FACT_FORMATS`, `iconSvg`, `localized`, `t`.
@@ -213,6 +245,14 @@ the Muonroi Studio frontend so behaviour matches the reference app.
 - `contract-url` loads through `@muonroi/ui-engine-contract`'s ETag-aware
   loader; or pass a contract object you fetched yourself (e.g. via
   `@muonroi/ui-engine-client`).
+- Version 0.5.0 adds the data/expression picker driven by contract
+  `expression` metadata (grouped fact chips by `source`, operator chips,
+  precise in-place expression errors), localized enum labels, `secret`
+  masked fields with a show/hide toggle, `infoActions` host buttons
+  (`panel-action` event), measured-height edge anchors (True/False edges
+  land exactly on their ports even when summary/effect lines make a node
+  taller), and panel overflow guards. Requires contract 0.3.0 metadata;
+  older contracts keep working through the host `factFields` defaults.
 - Version 0.4.0 adds the host-state API a full Studio needs on top of these
   components alone: locked/readonly canvas, run states/issues/summaries,
   edge selection, reverse connect, palette type filters, panel label edit,

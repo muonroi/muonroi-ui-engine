@@ -22,7 +22,22 @@ console.log(contract.factRules, contract.errorCodes, fromCache);
 
 ## API
 
-- Types: `LocalizedText`, `UiPort`, `UiConfigField`, `UiNodeDef`, `UiContract`.
+- Types: `LocalizedText`, `UiPort`, `UiConfigField`, `UiConfigFieldOption`,
+  `UiExpressionMeta`, `UiNodeDef`, `UiContract`.
+- Config-field metadata (0.3.0): a field may declare
+  `optionsSource: "decisionTables" | "pdfTemplates" | …` (the host resolves
+  the current options from the backend at runtime; static `options` may be
+  omitted) and/or `expression: { format, operators? }` (the value references
+  workflow facts; `format` is an insert template whose standalone word
+  `fact` is the placeholder — `"{{fact}}"`, `"{fact}"` or `"fact"` — and
+  `operators` lists insert-chip tokens such as `["+", "*", ">="]`).
+  Validation checks the shape of both and preserves them untouched.
+  A field may also declare `secret: true` (API key / webhook secret):
+  renderers mask it with a show/hide toggle; the stored value is unchanged.
+  For enums, publish labeled options
+  (`{ value: "gte", label: { vi: "Lớn hơn hoặc bằng", en: "Greater than or equal" } }`)
+  so renderers show a friendly label while the stored value stays the code;
+  plain-string options remain accepted.
 - `CONTRACT_VERSION_SUPPORTED` (`"1.0"`) and `uiContractJsonSchema` (JSON Schema object).
 - `validateContract(data)` → `{ valid, errors }`; `assertContract(data)` throws with all errors.
 - `loadContract(url, opts?)` → `{ contract, etag, fromCache }`. Sends

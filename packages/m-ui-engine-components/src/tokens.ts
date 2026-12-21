@@ -43,12 +43,15 @@ export const MU_HOST_CSS = `
   font-family: var(--mu-font, ${MU_TOKEN_DEFAULTS["--mu-font"]});
   color: var(--_text);
   box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
 }
 *, *::before, *::after { box-sizing: border-box; }
 button { font: inherit; cursor: pointer; }
 input, select, textarea {
   font: inherit; color: inherit; background: var(--_surface);
   border: 1px solid var(--_border); border-radius: 9px; padding: 9px 11px;
+  min-width: 0; max-width: 100%; box-sizing: border-box;
 }
 input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible {
   outline: 3px solid color-mix(in srgb, var(--_brand) 45%, transparent);

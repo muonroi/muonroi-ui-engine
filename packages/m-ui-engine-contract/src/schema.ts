@@ -47,6 +47,16 @@ const configField = {
         ]
       }
     },
+    optionsSource: { type: "string", minLength: 1 },
+    secret: { type: "boolean" },
+    expression: {
+      type: "object",
+      required: ["format"],
+      properties: {
+        format: { type: "string", minLength: 1 },
+        operators: { type: "array", items: { type: "string" } }
+      }
+    },
     validation: {
       type: "object",
       properties: {

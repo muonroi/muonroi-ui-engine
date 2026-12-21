@@ -277,3 +277,56 @@ describe("admin API (0.3.1)", () => {
       expect(call.init?.headers?.["Authorization"]).toBe("Bearer session-1");
   });
 });
+
+describe("admin write API + uiOptions (0.4.0)", () => {
+  it("tenant/user write methods hit the right endpoints with session Bearer", async () => {
+    const { calls, fetchImpl } = stubFetch(() => jsonResponse(200, { ok: true }));
+    const client = createMuonroiClient({ ...base, authToken: "session-1", fetchImpl });
+
+    await client.admin.createTenant({
+      tenantId: "fashion-shop", shopName: "Fashion Shop",
+      edition: "Pro", adminEmail: "admin@fashion.test"
+    });
+    await client.admin.updateTenant("fashion-shop", { edition: "Enterprise" });
+    await client.admin.suspendTenant("fashion-shop");
+    await client.admin.activateTenant("fashion-shop");
+    await client.admin.createUser({ email: "user@fashion.test", role: "User" });
+    await client.admin.updateUser(42, { role: "Admin", permissions: ["users.manage"] });
+    await client.admin.suspendUser(42);
+    await client.admin.activateUser(42);
+    await client.admin.resetUserPassword(42);
+    await client.admin.audit({ tenantId: "fashion-shop", take: 20 });
+    await client.uiOptions();
+    await client.uiOptions("fashion-shop");
+
+    expect(calls.map((c) => `${c.init?.method ?? "GET"} ${c.url}`)).toEqual([
+      "POST https://demo.test/api/admin/tenants",
+      "PATCH https://demo.test/api/admin/tenants/fashion-shop",
+      "POST https://demo.test/api/admin/tenants/fashion-shop/suspend",
+      "POST https://demo.test/api/admin/tenants/fashion-shop/activate",
+      "POST https://demo.test/api/admin/users",
+      "PATCH https://demo.test/api/admin/users/42",
+      "POST https://demo.test/api/admin/users/42/suspend",
+      "POST https://demo.test/api/admin/users/42/activate",
+      "POST https://demo.test/api/admin/users/42/reset-password",
+      "GET https://demo.test/api/admin/audit?tenantId=fashion-shop&take=20",
+      "GET https://demo.test/api/ui/options",
+      "GET https://demo.test/api/ui/options?tenantId=fashion-shop"
+    ]);
+    expect(JSON.parse(calls[0]!.init!.body as string)).toMatchObject({
+      tenantId: "fashion-shop", adminEmail: "admin@fashion.test"
+    });
+    expect(JSON.parse(calls[5]!.init!.body as string))
+      .toEqual({ role: "Admin", permissions: ["users.manage"] });
+    expect(JSON.parse(calls[8]!.init!.body as string)).toEqual({});
+    for (const call of calls)
+      expect(call.init?.headers?.["Authorization"]).toBe("Bearer session-1");
+  });
+
+  it("encodes ids in paths", async () => {
+    const { calls, fetchImpl } = stubFetch(() => jsonResponse(200, {}));
+    const client = createMuonroiClient({ ...base, authToken: "s", fetchImpl });
+    await client.admin.suspendTenant("shop/with space");
+    expect(calls[0]!.url).toBe("https://demo.test/api/admin/tenants/shop%2Fwith%20space/suspend");
+  });
+});
