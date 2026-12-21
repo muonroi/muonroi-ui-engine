@@ -46,7 +46,7 @@ jobs:
         run: pnpm -r --if-present run type-check
 
       - name: lint
-        run: pnpm -r --if-present run lint
+        run: pnpm lint
 
       - name: test (vitest)
         run: pnpm run --if-present test
