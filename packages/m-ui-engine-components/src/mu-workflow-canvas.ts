@@ -5,33 +5,55 @@
  *                       lang="vi" style="height:560px"></mu-workflow-canvas>
  *   canvas.graph = { nodes: [], edges: [] };
  *   palette.addEventListener("add-node", e => canvas.addNodeByType(e.detail.type));
- *   canvas.addEventListener("change", e => save(e.detail.graph));
+ *   canvas.addEventListener("change", e => save(e.detail.graph, e.detail.reason));
  *   canvas.addEventListener("select", e => { panel.node = e.detail.node; });
  *
  * Interactions (extracted from the Studio canvas): drag nodes, drag from an
  * output port to a target node to connect (condition steps expose Đúng/Sai —
- * True/False — branch ports), click-port-then-click-node as a fallback, pan
- * by dragging the background, zoom with the toolbar/wheel, drop palette
- * items, Delete key / buttons to remove or duplicate the selected node.
- * Rejected connections emit `connect-error` with a machine-readable reason.
+ * True/False — branch ports), drag backwards from an input port to a previous
+ * node (branch steps must be dropped on their Đúng/Sai port), click-port-
+ * then-click-node as a fallback, click an edge to select it and Delete to
+ * remove it, pan by dragging the background, zoom with the toolbar/wheel,
+ * drop palette items, Delete key / buttons to remove or duplicate the
+ * selected node. Rejected connections emit `connect-error` with a
+ * machine-readable reason.
+ *
+ * Host state properties: `lockedTypes` (system nodes: badge, no
+ * delete/duplicate, still drag/connect/select), `readonly` (select + pan/zoom
+ * only), `nodeStates` (run status + effect text), `nodeIssues` (error badge
+ * + tooltip), `nodeSummary` (per-node summary line; `metadata.ruleCode` is
+ * also shown), `selectedEdgeIndex`, `fitOnGraphSet`. Events: `change`
+ * {graph, reason}, `select` {nodeId, node}, `select-edge` {index, edge},
+ * `connect-error`, `contract-loaded` {contract}, `contract-error` {error}.
  */
 import type { UiContract, UiNodeDef } from "@muonroi/ui-engine-contract";
 import { nodeByType } from "@muonroi/ui-engine-contract";
-import { ContractSource, HTMLElementBase, emit, esc } from "./base.js";
+import {
+  ContractSource, HTMLElementBase, emit, esc,
+  type MuContractErrorDetail, type MuContractLoadedDetail
+} from "./base.js";
 import {
   addNodeToGraph, cloneGraph, connectNodes, duplicateNode, emptyGraph,
-  hasInput, hasOutput, isBranchDef, removeNode,
-  type ConnectRejectReason, type MuGraphNode, type MuWorkflowGraph
+  hasInput, hasOutput, isBranchDef, isEmptyishGraph, isLockedType,
+  nodeRuleCode, nodeSummaryText, removeEdge, removeNode,
+  resolveReverseConnectKind,
+  type ConnectRejectReason, type MuCanvasChangeReason, type MuGraphEdge,
+  type MuGraphNode, type MuNodeState, type MuWorkflowGraph
 } from "./graph.js";
 import { iconSvg } from "./icons.js";
 import { localized, normalizeLang, t, type MuLang } from "./i18n.js";
 import { MU_HOST_CSS } from "./tokens.js";
 
-export interface MuCanvasChangeDetail { graph: MuWorkflowGraph }
+export interface MuCanvasChangeDetail {
+  graph: MuWorkflowGraph;
+  reason: MuCanvasChangeReason;
+}
 export interface MuCanvasSelectDetail { nodeId: string | null; node: MuGraphNode | null }
+export interface MuCanvasSelectEdgeDetail { index: number | null; edge: MuGraphEdge | null }
 export interface MuConnectErrorDetail {
   reason: ConnectRejectReason; fromId: string; toId: string; kind: string;
 }
+export type { MuCanvasChangeReason, MuNodeState };
 
 const NODE_W = 190;
 const NODE_H = 84;
@@ -52,15 +74,34 @@ const CSS = `${MU_HOST_CSS}
   transform-origin: 0 0; }
 svg.edges { position: absolute; inset: 0; width: 2200px; height: 1100px; pointer-events: none; }
 svg.edges path { pointer-events: stroke; }
+svg.edges path.edge-hit { pointer-events: stroke; cursor: pointer; }
 .edge-label { font-size: 12px; font-weight: 800; fill: var(--_muted); }
 .node { position: absolute; width: ${NODE_W}px; min-height: ${NODE_H}px; background: var(--_surface);
   border: 2px solid var(--_border); border-radius: 14px; padding: 11px 12px;
   box-shadow: 0 2px 8px rgba(0,0,0,.10); cursor: grab; user-select: none; }
+.node.readonly { cursor: pointer; }
 .node.selected { border-color: var(--_brand); box-shadow: 0 0 0 3px color-mix(in srgb, var(--_brand) 25%, transparent); }
 .node.connecting { border-color: var(--_warn); }
+.node.state-running { border-color: var(--_warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--_warn) 30%, transparent); }
+.node.state-ok { border-color: var(--_ok); }
+.node.state-error, .node.has-issues { border-color: var(--_bad); }
+.node.state-skipped { opacity: .55; }
+.node.highlighted { box-shadow: 0 0 0 4px color-mix(in srgb, var(--_warn) 45%, transparent); }
 .node .title { font-weight: 800; line-height: 1.3; display: flex; gap: 6px; align-items: center; }
 .node .title .ic { color: var(--_brand-dark); line-height: 0; }
 .node .type { font-size: 11px; color: var(--_muted); text-transform: uppercase; letter-spacing: .04em; }
+.node .summary { font-size: 12px; color: var(--_muted); margin-top: 3px; line-height: 1.35;
+  overflow-wrap: anywhere; }
+.node .rule-code { font-size: 11px; font-weight: 700; color: var(--_brand-dark); margin-top: 2px; }
+.node .effect { font-size: 12px; font-weight: 650; margin-top: 4px; line-height: 1.35;
+  overflow-wrap: anywhere; }
+.node.state-ok .effect { color: var(--_ok); }
+.node.state-error .effect, .node.has-issues .effect { color: var(--_bad); }
+.node.state-running .effect { color: var(--_warn); }
+.badge { display: inline-block; font-size: 10.5px; font-weight: 800; border-radius: 999px;
+  padding: 1px 7px; background: var(--_brand-soft); color: var(--_brand-dark);
+  text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
+.badge-issue { background: var(--_bad); color: #fff; }
 .node .actions { position: absolute; top: 6px; right: 6px; display: none; gap: 2px; }
 .node.selected .actions { display: flex; }
 .node .actions button { border: 0; background: transparent; padding: 3px; line-height: 0; color: var(--_muted); }
@@ -79,21 +120,37 @@ svg.edges path { pointer-events: stroke; }
 .port-false .port-label { color: var(--_bad); }
 .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   text-align: center; color: var(--_muted); padding: 24px; pointer-events: none; font-weight: 650; }
+.empty.single { align-items: flex-end; padding-bottom: 28px; }
 `;
 
-interface PendingConnect { fromId: string; kind: string }
+type PendingConnect =
+  | { mode: "forward"; fromId: string; kind: string }
+  | { mode: "reverse"; toId: string };
+
+interface TempEdge { x1: number; y1: number; x2: number; y2: number; kind: string }
 
 export class MuWorkflowCanvas extends HTMLElementBase {
-  static observedAttributes = ["contract-url", "lang"];
+  static observedAttributes = ["contract-url", "lang", "readonly"];
 
-  private readonly source = new ContractSource(() => this.renderNodes());
+  private readonly source = new ContractSource(() => this.renderNodes(), {
+    onLoaded: (contract) => emit<MuContractLoadedDetail>(this, "contract-loaded", { contract }),
+    onError: (error) => emit<MuContractErrorDetail>(this, "contract-error", { error })
+  });
   private currentGraph: MuWorkflowGraph = emptyGraph();
   private selectedId: string | null = null;
+  private selectedEdge: number | null = null;
   private zoom = 0.85;
   private panX = 0;
   private panY = 0;
   private pending: PendingConnect | null = null;
   private root: ShadowRoot | null = null;
+  private locked: string[] = [];
+  private isReadonly = false;
+  private states: Record<string, MuNodeState> = {};
+  private issues: Record<string, string[]> = {};
+  private summaryFn: ((node: MuGraphNode) => string) | null = null;
+  private highlightedId: string | null = null;
+  private fitOnSet = false;
 
   get contract(): UiContract | null { return this.source.contract; }
   set contract(value: UiContract | null | undefined) { this.source.setContract(value); }
@@ -113,11 +170,66 @@ export class MuWorkflowCanvas extends HTMLElementBase {
     if (this.selectedId && !this.currentGraph.nodes.some((n) => n.id === this.selectedId)) {
       this.selectedId = null;
     }
+    if (this.selectedEdge !== null && this.selectedEdge >= this.currentGraph.edges.length) {
+      this.selectedEdge = null;
+    }
     this.renderNodes();
+    if (this.fitOnSet && this.root) this.fitToView();
   }
 
   get selectedNodeId(): string | null { return this.selectedId; }
   set selectedNodeId(value: string | null) { this.select(value, false); }
+
+  /** System node types: badge shown, delete/duplicate disabled. */
+  get lockedTypes(): string[] { return [...this.locked]; }
+  set lockedTypes(value: string[] | null | undefined) {
+    this.locked = value ? [...value] : [];
+    this.renderNodes();
+  }
+
+  /** Read-only: select + pan/zoom only (no drag/connect/add/delete/duplicate). */
+  get readonly(): boolean { return this.isReadonly; }
+  set readonly(value: boolean) {
+    this.isReadonly = !!value;
+    if (this.isReadonly) this.pending = null;
+    this.renderNodes();
+  }
+
+  /** Per-node run state: status highlight + effect text line. */
+  get nodeStates(): Record<string, MuNodeState> { return { ...this.states }; }
+  set nodeStates(value: Record<string, MuNodeState> | null | undefined) {
+    this.states = value ? { ...value } : {};
+    this.renderNodes();
+  }
+
+  /** Per-node validation issues: error badge/style + tooltip. */
+  get nodeIssues(): Record<string, string[]> { return { ...this.issues }; }
+  set nodeIssues(value: Record<string, string[]> | null | undefined) {
+    this.issues = value ? { ...value } : {};
+    this.renderNodes();
+  }
+
+  /** Host summary line per node (shown under the label, above ruleCode). */
+  get nodeSummary(): ((node: MuGraphNode) => string) | null { return this.summaryFn; }
+  set nodeSummary(value: ((node: MuGraphNode) => string) | null | undefined) {
+    this.summaryFn = value ?? null;
+    this.renderNodes();
+  }
+
+  /** Selected edge index (setting it does not emit; user clicks do). */
+  get selectedEdgeIndex(): number | null { return this.selectedEdge; }
+  set selectedEdgeIndex(value: number | null) {
+    this.selectedEdge =
+      value !== null && value >= 0 && value < this.currentGraph.edges.length ? value : null;
+    this.renderNodes();
+  }
+
+  /** When true, fitToView() runs after every `graph` set. */
+  get fitOnGraphSet(): boolean { return this.fitOnSet; }
+  set fitOnGraphSet(value: boolean) {
+    this.fitOnSet = !!value;
+    if (this.fitOnSet && this.root && this.currentGraph.nodes.length) this.fitToView();
+  }
 
   connectedCallback(): void {
     if (!this.root) {
@@ -131,7 +243,7 @@ export class MuWorkflowCanvas extends HTMLElementBase {
             <button data-act="fit">${iconSvg("maximize", 15)}<span class="fit-label"></span></button>
             <span class="hint"></span>
           </div>
-          <div class="viewport" part="viewport">
+          <div class="viewport" part="viewport" tabindex="0">
             <div class="world">
               <svg class="edges" viewBox="0 0 2200 1100" aria-hidden="true"></svg>
               <div class="nodes"></div>
@@ -141,47 +253,116 @@ export class MuWorkflowCanvas extends HTMLElementBase {
         </div>`;
       this.wireChrome();
     }
+    if (this.hasAttribute("readonly")) this.isReadonly = true;
     this.source.setUrl(this.contractUrl);
     this.renderNodes();
+    if (this.fitOnSet) this.fitToView();
   }
 
   attributeChangedCallback(name: string): void {
+    if (name === "readonly") this.isReadonly = this.hasAttribute("readonly");
     if (!this.root) return;
     if (name === "contract-url") this.source.setUrl(this.contractUrl);
     this.renderNodes();
   }
 
-  /** Adds a node of `type` (from the loaded contract) and selects it. */
-  addNodeByType(type: string, x?: number, y?: number): MuGraphNode | null {
+  /**
+   * Adds a node of `type` (from the loaded contract) and selects it.
+   * `options.afterId` inserts after that node, rewiring its outgoing edges
+   * through the new node (position defaults to right of it).
+   */
+  addNodeByType(
+    type: string,
+    x?: number,
+    y?: number,
+    options?: { afterId?: string }
+  ): MuGraphNode | null {
+    if (this.isReadonly) return null;
     const def = this.source.contract ? nodeByType(this.source.contract, type) : undefined;
     if (!def) return null;
-    const result = addNodeToGraph(this.currentGraph, def, { x, y, lang: this.lang });
+    const after = options?.afterId
+      ? this.currentGraph.nodes.find((n) => n.id === options.afterId)
+      : undefined;
+    const result = addNodeToGraph(this.currentGraph, def, {
+      x: x ?? (after ? after.x + NODE_W + 60 : undefined),
+      y: y ?? (after ? after.y : undefined),
+      lang: this.lang,
+      afterId: after?.id
+    });
     this.currentGraph = result.graph;
     this.selectedId = result.node.id;
+    this.selectedEdge = null;
     this.renderNodes();
-    this.emitChange();
+    this.emitChange("add");
     this.emitSelect();
     return result.node;
   }
 
   deleteSelected(): void {
-    if (!this.selectedId) return;
-    this.currentGraph = removeNode(this.currentGraph, this.selectedId);
-    this.selectedId = null;
+    if (this.selectedId) this.deleteNodeById(this.selectedId);
+  }
+
+  /** Deletes a node unless readonly or its type is locked. Returns success. */
+  deleteNodeById(nodeId: string): boolean {
+    const node = this.currentGraph.nodes.find((n) => n.id === nodeId);
+    if (!node || this.isReadonly || isLockedType(this.locked, node.type)) return false;
+    this.currentGraph = removeNode(this.currentGraph, nodeId);
+    if (this.selectedId === nodeId) this.selectedId = null;
+    this.selectedEdge = null;
     this.renderNodes();
-    this.emitChange();
+    this.emitChange("delete");
     this.emitSelect();
+    return true;
   }
 
   duplicateSelected(): void {
-    if (!this.selectedId) return;
+    if (!this.selectedId || this.isReadonly) return;
+    const source = this.currentGraph.nodes.find((n) => n.id === this.selectedId);
+    if (!source || isLockedType(this.locked, source.type)) return;
     const result = duplicateNode(this.currentGraph, this.selectedId);
     if (!result.node) return;
     this.currentGraph = result.graph;
     this.selectedId = result.node.id;
+    this.selectedEdge = null;
     this.renderNodes();
-    this.emitChange();
+    this.emitChange("duplicate");
     this.emitSelect();
+  }
+
+  /** Deletes the selected edge (no-op when readonly or none selected). */
+  deleteSelectedEdge(): void {
+    if (this.isReadonly || this.selectedEdge === null) return;
+    if (this.selectedEdge >= this.currentGraph.edges.length) {
+      this.selectedEdge = null;
+      return;
+    }
+    this.currentGraph = removeEdge(this.currentGraph, this.selectedEdge);
+    this.selectedEdge = null;
+    this.renderNodes();
+    this.emitChange("delete-edge");
+    this.emitSelectEdge();
+  }
+
+  /** Highlights one node (run focus); null clears. Does not change selection. */
+  highlightNode(nodeId: string | null): void {
+    this.highlightedId = nodeId;
+    this.renderNodes();
+  }
+
+  /**
+   * Patches a node's label/config in place (panel integration without a full
+   * graph reset) and emits `change` with reason "graph".
+   */
+  updateNode(
+    nodeId: string,
+    patch: { label?: string; config?: Record<string, unknown> }
+  ): void {
+    const node = this.currentGraph.nodes.find((n) => n.id === nodeId);
+    if (!node) return;
+    if (patch.label !== undefined) node.label = patch.label;
+    if (patch.config !== undefined) node.config = { ...patch.config };
+    this.renderNodes();
+    this.emitChange("graph");
   }
 
   fitToView(): void {
@@ -209,8 +390,15 @@ export class MuWorkflowCanvas extends HTMLElementBase {
     return this.source.contract ? nodeByType(this.source.contract, node.type) : undefined;
   }
 
-  private emitChange(): void {
-    emit<MuCanvasChangeDetail>(this, "change", { graph: this.graph });
+  private isBranchNode(node: MuGraphNode): boolean {
+    return isBranchDef(this.defOf(node)) ||
+      this.currentGraph.edges.some(
+        (e) => e.from === node.id && (e.kind === "true" || e.kind === "false")
+      );
+  }
+
+  private emitChange(reason: MuCanvasChangeReason): void {
+    emit<MuCanvasChangeDetail>(this, "change", { graph: this.graph, reason });
   }
 
   private emitSelect(): void {
@@ -221,10 +409,34 @@ export class MuWorkflowCanvas extends HTMLElementBase {
     });
   }
 
+  private emitSelectEdge(): void {
+    const edge = this.selectedEdge !== null
+      ? this.currentGraph.edges[this.selectedEdge] ?? null
+      : null;
+    emit<MuCanvasSelectEdgeDetail>(this, "select-edge", {
+      index: edge ? this.selectedEdge : null,
+      edge: edge ? { ...edge } : null
+    });
+  }
+
   private select(id: string | null, announce = true): void {
+    const hadEdge = this.selectedEdge !== null;
     this.selectedId = id;
+    this.selectedEdge = null;
     this.renderNodes();
-    if (announce) this.emitSelect();
+    if (announce) {
+      if (hadEdge) this.emitSelectEdge();
+      this.emitSelect();
+    }
+  }
+
+  private selectEdge(index: number | null): void {
+    const hadNode = this.selectedId !== null;
+    this.selectedEdge = index;
+    this.selectedId = null;
+    this.renderNodes();
+    this.emitSelectEdge();
+    if (hadNode) this.emitSelect();
   }
 
   private applyTransform(): void {
@@ -247,16 +459,17 @@ export class MuWorkflowCanvas extends HTMLElementBase {
     return `M ${x1} ${y1} C ${x1 + mid} ${y1}, ${x2 - mid} ${y2}, ${x2} ${y2}`;
   }
 
-  private renderEdges(temp?: { fromId: string; kind: string; x: number; y: number }): void {
+  private renderEdges(temp?: TempEdge): void {
     const svg = this.root?.querySelector<SVGSVGElement>("svg.edges");
     if (!svg) return;
     const byId = new Map(this.currentGraph.nodes.map((n) => [n.id, n]));
     const lang = this.lang;
-    let html = this.currentGraph.edges.map((edge) => {
+    let html = this.currentGraph.edges.map((edge, index) => {
       const from = byId.get(edge.from);
       const to = byId.get(edge.to);
       if (!from || !to) return "";
       const color = edge.kind === "true" ? "var(--_ok)" : edge.kind === "false" ? "var(--_bad)" : "#7d9999";
+      const selected = index === this.selectedEdge;
       const label = edge.kind === "true" ? t(lang, "trueBranch")
         : edge.kind === "false" ? t(lang, "falseBranch") : "";
       const [x1, y1] = this.outAnchor(from, edge.kind);
@@ -264,33 +477,47 @@ export class MuWorkflowCanvas extends HTMLElementBase {
         ? `<text class="edge-label" x="${(x1 + to.x) / 2}" y="${(y1 + to.y + NODE_H / 2) / 2 - 6}"
              text-anchor="middle" fill="${color}">${esc(label)}</text>`
         : "";
-      return `<path d="${this.edgePath(from, to, edge.kind)}" fill="none"
-        stroke="${color}" stroke-width="2.5"/>${labelHtml}`;
+      const d = this.edgePath(from, to, edge.kind);
+      const halo = selected
+        ? `<path d="${d}" fill="none" stroke="var(--_brand)" stroke-width="7" opacity="0.35"/>`
+        : "";
+      return `${halo}<path d="${d}" fill="none" stroke="${selected ? "var(--_brand)" : color}"
+        stroke-width="${selected ? 4 : 2.5}"/>${labelHtml}
+        <path class="edge-hit" data-edge-index="${index}" d="${d}" fill="none"
+          stroke="transparent" stroke-width="16"><title>${esc(t(lang, "deleteEdge"))}</title></path>`;
     }).join("");
     if (temp) {
-      const from = byId.get(temp.fromId);
-      if (from) {
-        const [x1, y1] = this.outAnchor(from, temp.kind);
-        const mid = Math.max(50, Math.abs(temp.x - x1) / 2);
-        const color = temp.kind === "true" ? "var(--_ok)" : temp.kind === "false" ? "var(--_bad)" : "var(--_brand)";
-        html += `<path d="M ${x1} ${y1} C ${x1 + mid} ${y1}, ${temp.x - mid} ${temp.y}, ${temp.x} ${temp.y}"
-          fill="none" stroke="${color}" stroke-width="2.5" stroke-dasharray="6 4"/>`;
-      }
+      const mid = Math.max(50, Math.abs(temp.x2 - temp.x1) / 2);
+      const color = temp.kind === "true" ? "var(--_ok)"
+        : temp.kind === "false" ? "var(--_bad)" : "var(--_brand)";
+      html += `<path d="M ${temp.x1} ${temp.y1} C ${temp.x1 + mid} ${temp.y1}, ${temp.x2 - mid} ${temp.y2}, ${temp.x2} ${temp.y2}"
+        fill="none" stroke="${color}" stroke-width="2.5" stroke-dasharray="6 4"/>`;
     }
     svg.innerHTML = html;
+    svg.querySelectorAll<SVGPathElement>("[data-edge-index]").forEach((path) => {
+      path.addEventListener("pointerdown", (e) => {
+        e.stopPropagation();
+        this.selectEdge(Number(path.dataset.edgeIndex));
+        this.root?.querySelector<HTMLElement>(".viewport")?.focus();
+      });
+    });
   }
 
   private nodeHtml(node: MuGraphNode): string {
     const lang = this.lang;
     const def = this.defOf(node);
-    const branch = isBranchDef(def) ||
-      this.currentGraph.edges.some((e) => e.from === node.id && (e.kind === "true" || e.kind === "false"));
+    const branch = this.isBranchNode(node);
+    const locked = isLockedType(this.locked, node.type);
+    const state = this.states[node.id];
+    const nodeIssues = this.issues[node.id] ?? [];
+    const summary = nodeSummaryText(node, this.summaryFn);
+    const ruleCode = nodeRuleCode(node);
     const ports: string[] = [];
-    if (hasInput(def)) {
+    if (!this.isReadonly && hasInput(def)) {
       ports.push(`<button class="port-in" data-port-in="${esc(node.id)}"
         aria-label="${esc(t(lang, "inputPort"))}: ${esc(node.label)}"></button>`);
     }
-    if (hasOutput(def)) {
+    if (!this.isReadonly && hasOutput(def)) {
       if (branch) {
         ports.push(
           `<button class="port port-true" data-port="${esc(node.id)}" data-kind="true"
@@ -305,17 +532,35 @@ export class MuWorkflowCanvas extends HTMLElementBase {
           aria-label="${esc(t(lang, "nextStep"))}: ${esc(node.label)}"></button>`);
       }
     }
-    return `<div class="node ${node.id === this.selectedId ? "selected" : ""}
-        ${this.pending?.fromId === node.id ? "connecting" : ""}"
-        data-node="${esc(node.id)}" tabindex="0" role="button"
-        aria-label="${esc(node.label)}" style="left:${node.x}px;top:${node.y}px">
-      <div class="actions">
+    const actions = this.isReadonly || locked ? "" : `<div class="actions">
         <button data-act="duplicate" title="${esc(t(lang, "duplicateStep"))}">${iconSvg("copy", 14)}</button>
         <button data-act="delete" title="${esc(t(lang, "deleteStep"))}">${iconSvg("trash", 14)}</button>
-      </div>
+      </div>`;
+    const classes = [
+      "node",
+      node.id === this.selectedId ? "selected" : "",
+      this.pending?.mode === "forward" && this.pending.fromId === node.id ? "connecting" : "",
+      this.pending?.mode === "reverse" && this.pending.toId === node.id ? "connecting" : "",
+      state?.status ? `state-${state.status}` : "",
+      nodeIssues.length ? "has-issues" : "",
+      node.id === this.highlightedId ? "highlighted" : "",
+      this.isReadonly ? "readonly" : ""
+    ].join(" ");
+    const tooltip = nodeIssues.length ? ` title="${esc(nodeIssues.join("\n"))}"` : "";
+    return `<div class="${classes}" data-node="${esc(node.id)}" tabindex="0" role="button"
+        aria-label="${esc(node.label)}"${tooltip} style="left:${node.x}px;top:${node.y}px">
+      ${actions}
       <div class="title"><span class="ic">${iconSvg(def?.icon, 17)}</span>
-        <span>${esc(node.label || (def ? localized(def.label, lang) : node.type))}</span></div>
+        <span>${esc(node.label || (def ? localized(def.label, lang) : node.type))}</span>
+        ${locked ? `<span class="badge">${esc(t(lang, "systemBadge"))}</span>` : ""}
+        ${nodeIssues.length
+          ? `<span class="badge badge-issue" title="${esc(nodeIssues.join("\n"))}">! ${nodeIssues.length}</span>`
+          : ""}
+      </div>
       <div class="type">${esc(node.type)}</div>
+      ${summary ? `<div class="summary">${esc(summary)}</div>` : ""}
+      ${ruleCode ? `<div class="rule-code">${esc(ruleCode)}</div>` : ""}
+      ${state?.effectText ? `<div class="effect">${esc(state.effectText)}</div>` : ""}
       ${ports.join("")}
     </div>`;
   }
@@ -324,15 +569,19 @@ export class MuWorkflowCanvas extends HTMLElementBase {
     if (!this.root) return;
     const lang = this.lang;
     const hint = this.root.querySelector<HTMLElement>(".hint");
-    if (hint) hint.textContent = t(lang, "connectHint");
+    if (hint) hint.textContent = this.isReadonly ? "" : t(lang, "connectHint");
     const fitLabel = this.root.querySelector<HTMLElement>(".fit-label");
     if (fitLabel) fitLabel.textContent = t(lang, "fitView");
     this.root.querySelector('[data-act="zoom-in"]')?.setAttribute("aria-label", t(lang, "zoomIn"));
     this.root.querySelector('[data-act="zoom-out"]')?.setAttribute("aria-label", t(lang, "zoomOut"));
     const empty = this.root.querySelector<HTMLElement>(".empty");
     if (empty) {
-      empty.hidden = this.currentGraph.nodes.length > 0;
-      empty.textContent = t(lang, "emptyCanvas");
+      const emptyish = isEmptyishGraph(this.currentGraph, this.source.contract);
+      empty.hidden = !emptyish || this.isReadonly;
+      empty.classList.toggle("single", this.currentGraph.nodes.length === 1);
+      empty.textContent = this.currentGraph.nodes.length === 1
+        ? t(lang, "emptySingleTrigger")
+        : t(lang, "emptyCanvas");
     }
     const nodesEl = this.root.querySelector<HTMLElement>(".nodes");
     if (!nodesEl) return;
@@ -343,6 +592,7 @@ export class MuWorkflowCanvas extends HTMLElementBase {
   }
 
   private tryConnect(fromId: string, toId: string, kind: string): void {
+    if (this.isReadonly) { this.pending = null; return; }
     const result = connectNodes(this.currentGraph, fromId, toId, kind, this.source.contract);
     this.pending = null;
     if (!result.ok) {
@@ -354,7 +604,25 @@ export class MuWorkflowCanvas extends HTMLElementBase {
     }
     this.currentGraph = result.graph;
     this.renderNodes();
-    this.emitChange();
+    this.emitChange("connect");
+  }
+
+  /** Reverse connect: previous node (body or output port) -> target input. */
+  private tryReverseConnect(sourceId: string, toId: string, droppedKind: string | null): void {
+    const source = this.currentGraph.nodes.find((n) => n.id === sourceId);
+    if (!source) { this.pending = null; this.renderNodes(); return; }
+    const resolved = resolveReverseConnectKind(
+      this.defOf(source), droppedKind, this.isBranchNode(source)
+    );
+    if (!resolved.ok) {
+      this.pending = null;
+      this.renderNodes();
+      emit<MuConnectErrorDetail>(this, "connect-error", {
+        reason: resolved.reason, fromId: sourceId, toId, kind: "dependsOn"
+      });
+      return;
+    }
+    this.tryConnect(sourceId, toId, resolved.kind);
   }
 
   private wireNode(el: HTMLElement): void {
@@ -373,22 +641,45 @@ export class MuWorkflowCanvas extends HTMLElementBase {
       port.addEventListener("pointerdown", (e) => {
         e.stopPropagation();
         e.preventDefault();
+        if (this.pending?.mode === "reverse") {
+          this.tryReverseConnect(id, this.pending.toId, port.dataset.kind ?? "dependsOn");
+          return;
+        }
         this.startConnectDrag(e as PointerEvent, id, port.dataset.kind ?? "dependsOn");
       });
+    });
+    el.querySelector<HTMLElement>("[data-port-in]")?.addEventListener("pointerdown", (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      if (this.pending?.mode === "forward") {
+        this.tryConnect(this.pending.fromId, id, this.pending.kind);
+        return;
+      }
+      this.startReverseConnectDrag(e as PointerEvent, id);
     });
     el.addEventListener("pointerdown", (e) => {
       const event = e as PointerEvent;
       if ((event.target as HTMLElement).closest("[data-port],[data-port-in],.actions")) return;
-      if (this.pending && this.pending.fromId !== id) {
+      if (this.pending?.mode === "forward" && this.pending.fromId !== id) {
         this.tryConnect(this.pending.fromId, id, this.pending.kind);
         return;
       }
+      if (this.pending?.mode === "reverse" && this.pending.toId !== id) {
+        this.tryReverseConnect(id, this.pending.toId, null);
+        return;
+      }
       this.select(id);
-      this.startNodeDrag(event, el, id);
+      if (!this.isReadonly) {
+        // select() re-rendered the node list; drag the fresh element.
+        const fresh = [...(this.root?.querySelectorAll<HTMLElement>(".node") ?? [])]
+          .find((n) => n.dataset.node === id) ?? el;
+        this.startNodeDrag(event, fresh, id);
+      }
     });
     el.addEventListener("keydown", (e) => {
       const event = e as KeyboardEvent;
       if (event.key === "Delete" || event.key === "Backspace") {
+        event.stopPropagation();
         this.selectedId = id;
         this.deleteSelected();
       }
@@ -422,26 +713,36 @@ export class MuWorkflowCanvas extends HTMLElementBase {
     const up = () => {
       document.removeEventListener("pointermove", move);
       document.removeEventListener("pointerup", up);
-      if (moved) this.emitChange();
+      if (moved) this.emitChange("move");
     };
     document.addEventListener("pointermove", move, { passive: true });
     document.addEventListener("pointerup", up);
   }
 
-  private startConnectDrag(event: PointerEvent, fromId: string, kind: string): void {
-    this.pending = { fromId, kind };
-    this.renderNodes();
+  private worldPoint(ev: PointerEvent): { x: number; y: number } | null {
     const viewport = this.root?.querySelector<HTMLElement>(".viewport");
+    if (!viewport) return null;
+    const rect = viewport.getBoundingClientRect();
+    return {
+      x: (ev.clientX - rect.left - this.panX) / this.zoom,
+      y: (ev.clientY - rect.top - this.panY) / this.zoom
+    };
+  }
+
+  private startConnectDrag(event: PointerEvent, fromId: string, kind: string): void {
+    this.pending = { mode: "forward", fromId, kind };
+    this.renderNodes();
     const startX = event.clientX;
     const startY = event.clientY;
     let moved = false;
     const move = (ev: PointerEvent) => {
       if (Math.abs(ev.clientX - startX) + Math.abs(ev.clientY - startY) > 5) moved = true;
-      if (!moved || !viewport) return;
-      const rect = viewport.getBoundingClientRect();
-      const x = (ev.clientX - rect.left - this.panX) / this.zoom;
-      const y = (ev.clientY - rect.top - this.panY) / this.zoom;
-      this.renderEdges({ fromId, kind, x, y });
+      if (!moved) return;
+      const from = this.currentGraph.nodes.find((n) => n.id === fromId);
+      const point = this.worldPoint(ev);
+      if (!from || !point) return;
+      const [x1, y1] = this.outAnchor(from, kind);
+      this.renderEdges({ x1, y1, x2: point.x, y2: point.y, kind });
     };
     const up = (ev: PointerEvent) => {
       document.removeEventListener("pointermove", move);
@@ -451,6 +752,42 @@ export class MuWorkflowCanvas extends HTMLElementBase {
       const nodeEl = target?.closest?.("[data-node]") as HTMLElement | null;
       if (nodeEl?.dataset.node && nodeEl.dataset.node !== fromId) {
         this.tryConnect(fromId, nodeEl.dataset.node, kind);
+      } else {
+        this.pending = null;
+        this.renderNodes();
+      }
+    };
+    document.addEventListener("pointermove", move, { passive: true });
+    document.addEventListener("pointerup", up);
+  }
+
+  private startReverseConnectDrag(event: PointerEvent, toId: string): void {
+    this.pending = { mode: "reverse", toId };
+    this.renderNodes();
+    const startX = event.clientX;
+    const startY = event.clientY;
+    let moved = false;
+    const move = (ev: PointerEvent) => {
+      if (Math.abs(ev.clientX - startX) + Math.abs(ev.clientY - startY) > 5) moved = true;
+      if (!moved) return;
+      const to = this.currentGraph.nodes.find((n) => n.id === toId);
+      const point = this.worldPoint(ev);
+      if (!to || !point) return;
+      this.renderEdges({
+        x1: point.x, y1: point.y, x2: to.x, y2: to.y + NODE_H / 2, kind: "dependsOn"
+      });
+    };
+    const up = (ev: PointerEvent) => {
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", up);
+      if (!moved) return; // click-to-connect: pending stays until a port/node click
+      const target = this.root?.elementFromPoint?.(ev.clientX, ev.clientY) as HTMLElement | null;
+      const portEl = target?.closest?.("[data-port]") as HTMLElement | null;
+      const nodeEl = target?.closest?.("[data-node]") as HTMLElement | null;
+      if (portEl?.dataset.port && portEl.dataset.port !== toId) {
+        this.tryReverseConnect(portEl.dataset.port, toId, portEl.dataset.kind ?? "dependsOn");
+      } else if (nodeEl?.dataset.node && nodeEl.dataset.node !== toId) {
+        this.tryReverseConnect(nodeEl.dataset.node, toId, null);
       } else {
         this.pending = null;
         this.renderNodes();
@@ -473,6 +810,17 @@ export class MuWorkflowCanvas extends HTMLElementBase {
     this.root.querySelector('[data-act="fit"]')?.addEventListener("click", () => this.fitToView());
     const viewport = this.root.querySelector<HTMLElement>(".viewport");
     if (!viewport) return;
+    viewport.addEventListener("keydown", (e) => {
+      const event = e as KeyboardEvent;
+      if (event.key === "Delete" || event.key === "Backspace") {
+        if (this.selectedEdge !== null) this.deleteSelectedEdge();
+        else if (this.selectedId) this.deleteSelected();
+      }
+      if (event.key === "Escape") {
+        this.pending = null;
+        this.renderNodes();
+      }
+    });
     viewport.addEventListener("wheel", (e) => {
       const event = e as WheelEvent;
       event.preventDefault();
@@ -483,8 +831,10 @@ export class MuWorkflowCanvas extends HTMLElementBase {
       const event = e as PointerEvent;
       const target = event.target as HTMLElement;
       if (target.closest(".node")) return;
+      if (target.closest("[data-edge-index]")) return; // edge handler selects
       this.pending = null;
-      this.select(null);
+      if (this.selectedEdge !== null) this.selectEdge(null);
+      else this.select(null);
       const startX = event.clientX - this.panX;
       const startY = event.clientY - this.panY;
       const move = (ev: PointerEvent) => {
@@ -503,6 +853,7 @@ export class MuWorkflowCanvas extends HTMLElementBase {
     viewport.addEventListener("drop", (e) => {
       const event = e as DragEvent;
       event.preventDefault();
+      if (this.isReadonly) return;
       const type = event.dataTransfer?.getData("application/x-mu-node-type") ||
         event.dataTransfer?.getData("text/node-type");
       if (!type) return;

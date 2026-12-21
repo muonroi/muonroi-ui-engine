@@ -27,6 +27,14 @@ export function emit<T>(host: HTMLElement, name: string, detail: T): void {
  * contract package's ETag-aware loader). `onChange` fires after either path
  * resolves; load failures land in `error` instead of throwing.
  */
+export interface MuContractLoadedDetail { contract: UiContract }
+export interface MuContractErrorDetail { error: string }
+
+export interface ContractSourceHooks {
+  onLoaded?: (contract: UiContract) => void;
+  onError?: (error: string) => void;
+}
+
 export class ContractSource {
   contract: UiContract | null = null;
   error: string | null = null;
@@ -34,7 +42,10 @@ export class ContractSource {
   private url: string | null = null;
   private requestSeq = 0;
 
-  constructor(private readonly onChange: () => void) {}
+  constructor(
+    private readonly onChange: () => void,
+    private readonly hooks: ContractSourceHooks = {}
+  ) {}
 
   setContract(contract: UiContract | null | undefined): void {
     this.contract = contract ?? null;
@@ -42,6 +53,7 @@ export class ContractSource {
     this.loading = false;
     this.requestSeq += 1; // invalidate any in-flight URL load
     this.onChange();
+    if (this.contract) this.hooks.onLoaded?.(this.contract);
   }
 
   setUrl(url: string | null | undefined): void {
@@ -59,12 +71,14 @@ export class ContractSource {
         this.contract = result.contract;
         this.loading = false;
         this.onChange();
+        this.hooks.onLoaded?.(this.contract);
       })
       .catch((err: unknown) => {
         if (seq !== this.requestSeq) return;
         this.loading = false;
         this.error = err instanceof Error ? err.message : String(err);
         this.onChange();
+        this.hooks.onError?.(this.error);
       });
   }
 }

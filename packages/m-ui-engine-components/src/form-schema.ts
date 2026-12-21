@@ -127,3 +127,42 @@ export function validateFormFields(fields: MuFormField[], lang: MuLang = "vi"): 
   }
   return errors;
 }
+
+/** Host-supplied dynamic option for one field (overrides contract options). */
+export type MuFieldOptionInput = string | { value: string | number | boolean; label: string };
+
+export interface MuFieldOverrides {
+  /** Per-key options; a text field with host options renders as a select. */
+  fieldOptions?: Record<string, MuFieldOptionInput[]> | null;
+  /** Per-key visibility; `false` hides the field. */
+  fieldVisibility?: Record<string, boolean> | null;
+}
+
+export function normalizeHostOptions(options: MuFieldOptionInput[]): MuFieldOption[] {
+  return options.map((opt) =>
+    typeof opt === "string" ? { value: opt, label: opt } : { value: opt.value, label: opt.label }
+  );
+}
+
+/**
+ * Applies host fieldOptions/fieldVisibility to built form fields. Returns a
+ * new array; the input fields are not mutated.
+ */
+export function applyFieldOverrides(
+  fields: MuFormField[],
+  overrides?: MuFieldOverrides | null
+): MuFormField[] {
+  if (!overrides) return fields;
+  const { fieldOptions, fieldVisibility } = overrides;
+  return fields
+    .filter((field) => !fieldVisibility || fieldVisibility[field.key] !== false)
+    .map((field) => {
+      const hostOptions = fieldOptions?.[field.key];
+      if (!hostOptions) return field;
+      return {
+        ...field,
+        options: normalizeHostOptions(hostOptions),
+        type: field.type === "boolean" ? field.type : ("select" as MuFieldType)
+      };
+    });
+}

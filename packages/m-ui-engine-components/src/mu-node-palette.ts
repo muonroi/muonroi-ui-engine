@@ -5,13 +5,19 @@
  *   </mu-node-palette>
  *   palette.addEventListener("add-node", e => canvas.addNodeByType(e.detail.type));
  *
- * Or set the `contract` property to a UiContract object. Items are grouped
+ * Or set the `contract` property to a UiContract object. Filter by context
+ * with the `visibleTypes` / `hiddenTypes` properties (e.g. pricing-only vs
+ * generic steps). Emits `contract-loaded` {contract} / `contract-error`
+ * {error} when the contract resolves or fails. Items are grouped
  * and searchable; click emits `add-node`, drag sets `text/node-type` (and
  * `application/x-mu-node-type`) on the DataTransfer for canvas drop targets.
  * A node type added on the backend appears here with no frontend change.
  */
 import type { UiContract, UiNodeDef } from "@muonroi/ui-engine-contract";
-import { ContractSource, HTMLElementBase, emit, esc } from "./base.js";
+import {
+  ContractSource, HTMLElementBase, emit, esc,
+  type MuContractErrorDetail, type MuContractLoadedDetail
+} from "./base.js";
 import { iconSvg } from "./icons.js";
 import { localized, normalizeLang, t, type MuLang } from "./i18n.js";
 import { filterPaletteGroups } from "./palette.js";
@@ -40,8 +46,13 @@ const CSS = `${MU_HOST_CSS}
 export class MuNodePalette extends HTMLElementBase {
   static observedAttributes = ["contract-url", "lang"];
 
-  private readonly source = new ContractSource(() => this.renderList());
+  private readonly source = new ContractSource(() => this.renderList(), {
+    onLoaded: (contract) => emit<MuContractLoadedDetail>(this, "contract-loaded", { contract }),
+    onError: (error) => emit<MuContractErrorDetail>(this, "contract-error", { error })
+  });
   private query = "";
+  private visibleList: string[] | null = null;
+  private hiddenList: string[] = [];
   private root: ShadowRoot | null = null;
 
   get contract(): UiContract | null { return this.source.contract; }
@@ -55,6 +66,20 @@ export class MuNodePalette extends HTMLElementBase {
 
   get lang(): MuLang { return normalizeLang(this.getAttribute("lang")); }
   set lang(value: string) { this.setAttribute("lang", value); }
+
+  /** Only these node types are shown; null shows everything. */
+  get visibleTypes(): string[] | null { return this.visibleList ? [...this.visibleList] : null; }
+  set visibleTypes(value: string[] | null | undefined) {
+    this.visibleList = value ? [...value] : null;
+    this.renderList();
+  }
+
+  /** Node types to hide (applied after visibleTypes). */
+  get hiddenTypes(): string[] { return [...this.hiddenList]; }
+  set hiddenTypes(value: string[] | null | undefined) {
+    this.hiddenList = value ? [...value] : [];
+    this.renderList();
+  }
 
   connectedCallback(): void {
     if (!this.root) {
@@ -94,7 +119,9 @@ export class MuNodePalette extends HTMLElementBase {
         <p class="muted">${esc(this.source.error)}</p>`;
       return;
     }
-    const groups = filterPaletteGroups(this.source.contract, this.query, lang);
+    const groups = filterPaletteGroups(this.source.contract, this.query, lang, {
+      visibleTypes: this.visibleList, hiddenTypes: this.hiddenList
+    });
     if (!groups.length) {
       list.innerHTML = `<p class="muted">${esc(t(lang, "noStepsFound"))}</p>`;
       return;

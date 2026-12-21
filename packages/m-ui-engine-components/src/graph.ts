@@ -135,7 +135,19 @@ export type ConnectRejectReason =
   | "unknown-node"
   | "no-input"
   | "no-output"
-  | "invalid-kind";
+  | "invalid-kind"
+  /** Reverse-connect dropped on a branch node body instead of its Đúng/Sai port. */
+  | "branch-port-required";
+
+/** Why a canvas `change` event fired (extra detail field, backward compatible). */
+export type MuCanvasChangeReason =
+  | "add" | "delete" | "duplicate" | "move" | "connect" | "delete-edge" | "graph";
+
+/** Per-node run state a host paints on the canvas (execution highlight). */
+export interface MuNodeState {
+  status?: "running" | "ok" | "error" | "skipped";
+  effectText?: string;
+}
 
 export interface ConnectResult {
   ok: boolean;
@@ -188,7 +200,79 @@ export function removeNode(graph: MuWorkflowGraph, nodeId: string): MuWorkflowGr
 
 export function removeEdge(graph: MuWorkflowGraph, index: number): MuWorkflowGraph {
   const next = cloneGraph(graph);
-  next.edges.splice(index, 1);
+  if (index >= 0 && index < next.edges.length) next.edges.splice(index, 1);
+  return next;
+}
+
+/** True when `type` is host-locked (system node: no delete/duplicate). */
+export function isLockedType(
+  lockedTypes: readonly string[] | null | undefined,
+  type: string
+): boolean {
+  return !!lockedTypes && lockedTypes.includes(type);
+}
+
+/**
+ * Resolves the edge kind for a reverse connect (dragged from a target's
+ * input port onto a previous node). Dropping on an output port passes that
+ * port's kind; dropping on the node body (`droppedKind` null) is fine for
+ * plain steps ("dependsOn") but ambiguous for branch steps, which must be
+ * dropped on their Đúng/Sai (true/false) port.
+ */
+export function resolveReverseConnectKind(
+  sourceDef: UiNodeDef | undefined,
+  droppedKind: string | null | undefined,
+  sourceLooksBranch = false
+): { ok: true; kind: string } | { ok: false; reason: ConnectRejectReason } {
+  if (droppedKind) return { ok: true, kind: droppedKind };
+  if (isBranchDef(sourceDef) || sourceLooksBranch) {
+    return { ok: false, reason: "branch-port-required" };
+  }
+  return { ok: true, kind: "dependsOn" };
+}
+
+/** Summary line for a node: host callback result, empty when none/throws. */
+export function nodeSummaryText(
+  node: MuGraphNode,
+  summary: ((node: MuGraphNode) => string) | null | undefined
+): string {
+  if (!summary) return "";
+  try {
+    return String(summary(node) ?? "");
+  } catch {
+    return "";
+  }
+}
+
+/** `metadata.ruleCode` as a display string ("" when absent). */
+export function nodeRuleCode(node: MuGraphNode): string {
+  const code = node.metadata?.ruleCode;
+  return code === null || code === undefined ? "" : String(code);
+}
+
+/**
+ * True for an empty-ish graph: no nodes, or a single trigger node (no input
+ * port). Without a contract, a type containing "trigger" counts as trigger.
+ */
+export function isEmptyishGraph(
+  graph: MuWorkflowGraph,
+  contract?: UiContract | null
+): boolean {
+  if (graph.nodes.length === 0) return true;
+  if (graph.nodes.length > 1) return false;
+  const node = graph.nodes[0];
+  const def = contract ? nodeByType(contract, node.type) : undefined;
+  return def ? !hasInput(def) : node.type.toLowerCase().includes("trigger");
+}
+
+export function updateNodeLabel(
+  graph: MuWorkflowGraph,
+  nodeId: string,
+  label: string
+): MuWorkflowGraph {
+  const next = cloneGraph(graph);
+  const node = next.nodes.find((n) => n.id === nodeId);
+  if (node) node.label = label;
   return next;
 }
 

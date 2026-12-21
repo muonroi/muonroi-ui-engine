@@ -53,9 +53,25 @@ const STRINGS = {
   tenant: { vi: "Shop / Tenant", en: "Shop / Tenant" },
   edition: { vi: "Gói", en: "Edition" },
   menu: { vi: "Mở menu", en: "Open menu" },
+  systemBadge: { vi: "hệ thống", en: "system" },
+  lockedNode: {
+    vi: "Bước hệ thống: có thể di chuyển và nối, nhưng không thể xoá hoặc nhân bản.",
+    en: "System step: it can be moved and connected, but not deleted or duplicated."
+  },
+  stepName: { vi: "Tên bước", en: "Step name" },
+  noFields: {
+    vi: "Bước này không cần cấu hình thêm.",
+    en: "This step needs no further configuration."
+  },
+  insertFact: { vi: "Chèn dữ liệu:", en: "Insert data:" },
+  deleteEdge: { vi: "Xoá đường nối", en: "Delete connection" },
+  emptySingleTrigger: {
+    vi: "Kéo bước tiếp theo từ danh sách bên trái vào đây, hoặc bấm vào một bước để thêm.",
+    en: "Drag the next step from the list on the left, or click a step to add it."
+  },
   connectHint: {
-    vi: "Kéo từ cổng tròn cạnh phải của một bước tới bước tiếp theo để nối (bước điều kiện có hai cổng Đúng/Sai).",
-    en: "Drag from a step's right-hand port to the next step to connect (condition steps have True/False ports)."
+    vi: "Kéo từ cổng tròn cạnh phải của một bước tới bước tiếp theo để nối (bước điều kiện có hai cổng Đúng/Sai), hoặc kéo ngược từ cổng trái. Bấm vào đường nối rồi nhấn Delete để xoá.",
+    en: "Drag from a step's right-hand port to the next step to connect (condition steps have True/False ports), or drag backwards from the left port. Click a connection and press Delete to remove it."
   }
 } as const;
 
